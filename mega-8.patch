@@ -1,0 +1,1305 @@
+diff --git a/docs/CURRENT_STATUS_EN.md b/docs/CURRENT_STATUS_EN.md
+index 55d90b7..3f05dce 100644
+--- a/docs/CURRENT_STATUS_EN.md
++++ b/docs/CURRENT_STATUS_EN.md
+@@ -191,3 +191,5 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
+ - Mega-6 (local, base mega-5): next-19 method/field/nominal static inference + spaced annotations, registry index signature policy + search/info cache (checksum-only until maintainer signing + OpenPGP verifier; present signature reports `unverified`), 4 new runnable examples (csv-datetime-report, env-http-client-mock, markdown-blog, structured-logging). self_hosted=false.
+ - Mega-5 (local, base 804e6fa): next-18 typed-IR/keys sort, seed VM try runtime parity, publish capability scan, 3 runnable examples (rest-api-sqlite-jwt, cli-notes, safe-agent-tools). v2.13.0 released, registry 10 live. self_hosted=false.
+ - Mega-7 (local, base mega-5+mega-6): parser sequence/token nesting guard + spaced annotation caps, diagnostics extra-closer/multiline span parity (Rust/owned/Python), self-host seed/C keys-sort/crypto/db/try parity, 3 examples (log-analyzer, expense-ledger, flashcard-srs). Registry/course/community/sdk/docs prep stays local drafts, not in patch. self_hosted=false; B4 full-evidence rerun required (parser/vm/c_backend surface).
++- Nextstage operand (local, base mega-7): static operand diagnostics in `zepa check` (invalid operator/operand combinations such as `1 + "a"`, `not 1` are TypeErrors; unknown/generic operands never flagged), text ordering `<`/`<=`/`>`/`>=` lexicographic in the Rust runtime (parity with C backend `strcmp` and the static checker), list concatenation carries its element type statically. self_hosted=false; B4 full-evidence rerun required after landing (evaluator surface).
++- Mega-8 (local, base mega-7): operand diagnostics + text ordering (above) combined with `zepa test --json` envelope (schema `zepa.test` v1, per-case captured output, error envelopes ZEPA-IO-001/ZEPA-TEST-001/ZEPA-USAGE-001) and LSP hover/definition mid-word resolution. self_hosted=false; B4 full-evidence rerun required after landing (evaluator surface).
+diff --git a/docs/CURRENT_STATUS_MM.md b/docs/CURRENT_STATUS_MM.md
+index 85dee46..6bcd4bf 100644
+--- a/docs/CURRENT_STATUS_MM.md
++++ b/docs/CURRENT_STATUS_MM.md
+@@ -185,3 +185,5 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်
+ - Mega-6 (local, base mega-5): next-19 method/field/nominal static inference + spaced annotation၊ registry index signature policy + search/info cache (maintainer signing + OpenPGP verifier မရသေးခင် checksum-only၊ signature ရှိလျှင် `unverified` ဟုသာ ပြသည်)၊ runnable example အသစ် ၄ ခု (csv-datetime-report, env-http-client-mock, markdown-blog, structured-logging)။ self_hosted=false။
+ - Mega-5 (local, base 804e6fa): next-18 typed-IR/keys sort, seed VM try parity, publish scan, examples ၃ ခု။ v2.13.0 released, registry 10 live. self_hosted=false။
+ - Mega-7 (local): parser nesting guard၊ diagnostics span parity၊ seed/C keys/crypto/db/try parity၊ example ၃ ခု။ self_hosted=false၊ B4 full-evidence ပြန် run လိုသည်။
++- Nextstage operand (local, base mega-7): `zepa check` တွင် static operand diagnostics (`1 + "a"`၊ `not 1` ကဲ့သို့ invalid operator/operand ကို TypeError ပြသည်၊ unknown/generic operand ကို မဖမ်းပါ)၊ Rust runtime တွင် text ordering `<`/`<=`/`>`/`>=` lexicographic (C backend `strcmp` နှင့် static checker parity)၊ list concatenation element type ကို static သိသည်။ self_hosted=false၊ landing ပြီးလျှင် B4 full-evidence ပြန် run လိုသည်။
++- Mega-8 (local, base mega-7): operand diagnostics + text ordering ကို `zepa test --json` envelope (schema `zepa.test` v1၊ per-case output capture၊ error envelope) နှင့် LSP hover/definition mid-word resolution တို့နှင့် ပေါင်းထားသည်။ self_hosted=false၊ landing ပြီးလျှင် B4 full-evidence ပြန် run လိုသည်။
+diff --git a/host/zepa-bootstrap/c_backend.py b/host/zepa-bootstrap/c_backend.py
+index 9348a49..e0ae439 100644
+--- a/host/zepa-bootstrap/c_backend.py
++++ b/host/zepa-bootstrap/c_backend.py
+@@ -1765,13 +1765,37 @@ def emit_c(program, out_path):
+                     lines.append("  if (ib == 0) zepa_fail(\"division by zero\");")
+                     lines.append("  push(&st, vnum(from_int(ia % ib)));")
+                 elif op == "less":
+-                    lines.append("  push(&st, vbool(ia < ib));")
++                    # Text ordering is lexicographic, matching the
++                    # Rust runtime and the owned C backend; mixed
++                    # ordering is an invalid operation, not a
++                    # numeric coercion of the text.
++                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) < 0));")
++                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia < ib));")
++                    lines.append("  else zepa_fail(\"invalid operation\");")
+                 elif op == "less_equal":
+-                    lines.append("  push(&st, vbool(ia <= ib));")
++                    # Text ordering is lexicographic, matching the
++                    # Rust runtime and the owned C backend; mixed
++                    # ordering is an invalid operation, not a
++                    # numeric coercion of the text.
++                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) <= 0));")
++                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia <= ib));")
++                    lines.append("  else zepa_fail(\"invalid operation\");")
+                 elif op == "greater":
+-                    lines.append("  push(&st, vbool(ia > ib));")
++                    # Text ordering is lexicographic, matching the
++                    # Rust runtime and the owned C backend; mixed
++                    # ordering is an invalid operation, not a
++                    # numeric coercion of the text.
++                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) > 0));")
++                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia > ib));")
++                    lines.append("  else zepa_fail(\"invalid operation\");")
+                 elif op == "greater_equal":
+-                    lines.append("  push(&st, vbool(ia >= ib));")
++                    # Text ordering is lexicographic, matching the
++                    # Rust runtime and the owned C backend; mixed
++                    # ordering is an invalid operation, not a
++                    # numeric coercion of the text.
++                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) >= 0));")
++                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia >= ib));")
++                    lines.append("  else zepa_fail(\"invalid operation\");")
+                 elif op == "equal":
+                     lines.append("  push(&st, vbool(values_equal(a, b)));")
+                 elif op == "not_equal":
+diff --git a/native/src/cli.rs b/native/src/cli.rs
+index fc702ad..d254d7e 100644
+--- a/native/src/cli.rs
++++ b/native/src/cli.rs
+@@ -1,7 +1,8 @@
+ use super::project::{
+     add_resolved_package, clean_project, install_dependencies, manifest_path, migrate_lockfile,
+     project_cache_root, publish_dry_run, remove_dependency, resolve_add_package,
+-    update_dependencies, validate_project_locked, write_lockfile, TestOptions,
++    test_json_error_envelope, update_dependencies, validate_project_locked, write_lockfile,
++    TestOptions,
+ };
+ use super::*;
+ use crate::database::{
+@@ -23,7 +24,8 @@ Usage:
+   zepa doctor [--json] [dir]             Check runtime and project environment
+   zepa check [--json] [dir|file.zp]      Validate a Zepa project or source file
+                                          (--json: JSON diagnostics, schema v1)
+-  zepa test [dir]                        Run *_test.zp files
++  zepa test [dir] [--json] [--filter <name>] [--fail-fast]
++                                         Run *_test.zp files (--json: zepa.test schema v1 envelope)
+   zepa lock [dir]                        Generate zepa.lock
+   zepa lock-migrate [dir]                Upgrade a legacy registry lockfile to v2
+   zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>]
+@@ -124,11 +126,22 @@ fn run_test_command(args: &[String]) {
+     let (dir, options) = match parse_test_args(args) {
+         Ok(value) => value,
+         Err(error) => {
+-            eprintln!("Zepa test usage error: {error}");
++            // Usage errors exit 2; with --json anywhere in the args the
++            // zepa.test error envelope goes to stdout instead of stderr.
++            if args.iter().any(|arg| arg == "--json") {
++                println!(
++                    "{}",
++                    test_json_error_envelope("ZEPA-USAGE-001", "UsageError", &error)
++                );
++            } else {
++                eprintln!("Zepa test usage error: {error}");
++            }
+             process::exit(EXIT_USAGE_ERROR);
+         }
+     };
+     if let Err(error) = run_zepa_tests(&dir, &options) {
++        // --json failures already printed their envelope (report or
++        // error) inside run_zepa_tests; only the exit code remains.
+         if !options.json {
+             eprintln!("Zepa test error: {error}");
+         }
+diff --git a/native/src/evaluator.rs b/native/src/evaluator.rs
+index 0429f98..fd0a507 100644
+--- a/native/src/evaluator.rs
++++ b/native/src/evaluator.rs
+@@ -275,6 +275,15 @@ pub(crate) fn operate(a: Value, op: Token, b: Value) -> Result<Value, String> {
+         (Value::Number(x), Token::Greater, Value::Number(y)) => Ok(Value::Bool(x > y)),
+         (Value::Number(x), Token::LessEq, Value::Number(y)) => Ok(Value::Bool(x <= y)),
+         (Value::Number(x), Token::GreaterEq, Value::Number(y)) => Ok(Value::Bool(x >= y)),
++        // Text ordering is lexicographic (UTF-8 byte order, the
++        // same order `strcmp` gives the C backend and `sort`
++        // gives text lists). The static checker already typed
++        // `text < text` as bool; the runtime rejecting it was a
++        // parity bug.
++        (Value::Text(x), Token::Less, Value::Text(y)) => Ok(Value::Bool(x < y)),
++        (Value::Text(x), Token::Greater, Value::Text(y)) => Ok(Value::Bool(x > y)),
++        (Value::Text(x), Token::LessEq, Value::Text(y)) => Ok(Value::Bool(x <= y)),
++        (Value::Text(x), Token::GreaterEq, Value::Text(y)) => Ok(Value::Bool(x >= y)),
+         _ => Err("invalid operation".into()),
+     }
+ }
+diff --git a/native/src/lib.rs b/native/src/lib.rs
+index f864969..6930fb3 100644
+--- a/native/src/lib.rs
++++ b/native/src/lib.rs
+@@ -1366,8 +1366,30 @@ impl<'a> ExprParser<'a> {
+     }
+ }
+ fn run(source: &str, base: &Path) -> Result<(), String> {
++    run_inner(source, base, None)
++}
++
++/// Like `run`, but captures `say` output instead of writing it to stdout,
++/// returning the output emitted before any error alongside the result.
++/// Used by `zepa test --json` so stdout stays exactly one JSON value.
++#[cfg(feature = "host")]
++pub(crate) fn run_captured(source: &str, base: &Path) -> (String, Result<(), String>) {
++    let sink = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
++    let result = run_inner(source, base, Some(sink.clone()));
++    let output = sink.borrow().clone();
++    (output, result)
++}
++
++fn run_inner(
++    source: &str,
++    base: &Path,
++    sink: Option<std::rc::Rc<std::cell::RefCell<String>>>,
++) -> Result<(), String> {
+     let mut context = ExecutionContext::new();
+     context.reset_for_run();
++    if let Some(sink) = sink {
++        context.state_mut().set_output_sink(sink);
++    }
+     let mut vars = HashMap::new();
+     vars.insert("__zepa_module".into(), Value::Text("__main__".into()));
+     let mut funcs = HashMap::new();
+@@ -1987,6 +2009,349 @@ fn split_static_conditional(value: &str) -> Option<(&str, &str, &str)> {
+     ))
+ }
+ 
++/// Last top-level (depth 0, outside strings) occurrence of any of
++/// `operators` in `value`, as `(byte_index, operator)`. Word
++/// operators (`and`/`or`) need surrounding whitespace; `+`/`-` only
++/// count as binary when the previous non-space character can end an
++/// operand, so `-x`, `a - -b`, and `f(-1)` do not split on a unary
++/// minus. Longest operators win at a position (`<=` over `<`).
++fn find_top_level_operator<'a>(value: &str, operators: &[&'a str]) -> Option<(usize, &'a str)> {
++    let bytes = value.as_bytes();
++    let mut depth = 0i32;
++    let mut quote = None;
++    let mut found = None;
++    let mut index = 0usize;
++    while index < bytes.len() {
++        let ch = bytes[index] as char;
++        if let Some(q) = quote {
++            if ch == q && (index == 0 || bytes[index - 1] != b'\\') {
++                quote = None;
++            }
++            index += 1;
++            continue;
++        }
++        match ch {
++            '"' | '\'' => quote = Some(ch),
++            '(' | '[' | '{' => depth += 1,
++            ')' | ']' | '}' => depth -= 1,
++            _ if depth == 0 => {
++                for operator in operators {
++                    if !value[index..].starts_with(operator) {
++                        continue;
++                    }
++                    let word = operator.chars().all(|c| c.is_ascii_alphabetic());
++                    if word {
++                        let before_ok = index == 0
++                            || !(bytes[index - 1] as char).is_ascii_alphanumeric()
++                                && bytes[index - 1] != b'_';
++                        let after = index + operator.len();
++                        let after_ok = after >= bytes.len()
++                            || !(bytes[after] as char).is_ascii_alphanumeric()
++                                && bytes[after] != b'_';
++                        if !before_ok || !after_ok || index == 0 {
++                            continue;
++                        }
++                    }
++                    if *operator == "+" || *operator == "-" {
++                        let prev = value[..index].trim_end().chars().last();
++                        let binary = prev.is_some_and(|c| {
++                            c.is_ascii_alphanumeric()
++                                || matches!(c, '_' | ')' | ']' | '}' | '"' | '\'' | '?')
++                        });
++                        if !binary {
++                            continue;
++                        }
++                    }
++                    // Do not split `==`/`<=`/`>=`/`!=` on their
++                    // single-character prefixes at the same spot.
++                    if operator.len() == 1
++                        && matches!(*operator, "<" | ">")
++                        && value[index..].starts_with(&format!("{operator}="))
++                    {
++                        continue;
++                    }
++                    found = Some((index, *operator));
++                    index += operator.len().saturating_sub(1);
++                    break;
++                }
++            }
++            _ => {}
++        }
++        index += 1;
++    }
++    found
++}
++
++/// Result type of `left operator right` for known operand types,
++/// mirroring the runtime `operate`: `+` is number/text/list
++/// concatenation, ordering is number/text, `-`/`*`/`/`/`%` are
++/// number-only,
++/// `and`/`or` are bool-only, equality accepts any pair. `None`
++/// means the combination is invalid (or an operand is `any`, which
++/// the caller treats as unknowable rather than invalid).
++fn binary_result_type(operator: &str, left: &str, right: &str) -> Option<String> {
++    match operator {
++        "and" | "or" => (left == "bool" && right == "bool").then(|| "bool".to_string()),
++        "==" | "!=" => Some("bool".to_string()),
++        "<" | ">" | "<=" | ">=" => ((left == "number" && right == "number")
++            || (left == "text" && right == "text"))
++            .then(|| "bool".to_string()),
++        "+" => {
++            if left == "number" && right == "number" {
++                Some("number".to_string())
++            } else if left == "text" && right == "text" {
++                Some("text".to_string())
++            } else if left.starts_with("list<") && right.starts_with("list<") {
++                if left == right {
++                    Some(left.to_string())
++                } else {
++                    Some("list<any>".to_string())
++                }
++            } else {
++                None
++            }
++        }
++        "-" | "*" | "/" | "%" => {
++            (left == "number" && right == "number").then(|| "number".to_string())
++        }
++        _ => None,
++    }
++}
++
++const STATIC_OPERATOR_LEVELS: &[&[&str]] = &[
++    &["or"],
++    &["and"],
++    &["==", "!=", "<=", ">=", "<", ">"],
++    &["+", "-"],
++    &["*", "/", "%"],
++];
++
++/// First known operand-type mismatch inside an expression, as a
++/// diagnostic message (`operator '+' cannot be applied to number
++/// and text`). Recurses through nested calls, collections, index
++/// and member receivers, conditionals, and unary operators so a
++/// mismatch buried in an argument is still reported. Unknown/`any`
++/// operands never produce a diagnostic: only combinations the
++/// runtime would reject with `invalid operation` are flagged.
++fn static_operand_mismatch(
++    raw: &str,
++    vars: &HashMap<String, String>,
++    signatures: &HashMap<String, StaticSignature>,
++    depth: usize,
++) -> Option<String> {
++    if depth > 64 {
++        return None;
++    }
++    let value = raw.trim().trim_end_matches(':').trim();
++    if value.is_empty() {
++        return None;
++    }
++    if let Some((condition, then_branch, else_branch)) = split_static_conditional(value) {
++        return static_operand_mismatch(condition, vars, signatures, depth + 1)
++            .or_else(|| static_operand_mismatch(then_branch, vars, signatures, depth + 1))
++            .or_else(|| static_operand_mismatch(else_branch, vars, signatures, depth + 1));
++    }
++    for operators in STATIC_OPERATOR_LEVELS {
++        if let Some((index, operator)) = find_top_level_operator(value, operators) {
++            let left = &value[..index];
++            let right = &value[index + operator.len()..];
++            if let Some(mismatch) = static_operand_mismatch(left, vars, signatures, depth + 1) {
++                return Some(mismatch);
++            }
++            if let Some(mismatch) = static_operand_mismatch(right, vars, signatures, depth + 1) {
++                return Some(mismatch);
++            }
++            let left_type = static_expr_type(left, vars, signatures)?;
++            let right_type = static_expr_type(right, vars, signatures)?;
++            if left_type == "any" || right_type == "any" {
++                return None;
++            }
++            // A bare identifier type may be a generic parameter
++            // (`T + T` can be valid at instantiation) or a class;
++            // only flag combinations of types whose runtime
++            // behaviour is fully known.
++            if !is_known_operand_type(&left_type) || !is_known_operand_type(&right_type) {
++                return None;
++            }
++            if binary_result_type(operator, &left_type, &right_type).is_none() {
++                return Some(format!(
++                    "operator '{operator}' cannot be applied to {left_type} and {right_type}"
++                ));
++            }
++            return None;
++        }
++    }
++    if let Some(rest) = value.strip_prefix('-') {
++        let rest = rest.trim();
++        if !rest.is_empty() && !rest.starts_with('-') {
++            if let Some(mismatch) = static_operand_mismatch(rest, vars, signatures, depth + 1) {
++                return Some(mismatch);
++            }
++            if let Some(kind) = static_expr_type(rest, vars, signatures) {
++                if kind != "number" && kind != "any" {
++                    return Some(format!("operator '-' cannot be applied to {kind}"));
++                }
++            }
++            return None;
++        }
++    }
++    if let Some(rest) = value.strip_prefix("not ") {
++        if let Some(mismatch) = static_operand_mismatch(rest, vars, signatures, depth + 1) {
++            return Some(mismatch);
++        }
++        if let Some(kind) = static_expr_type(rest, vars, signatures) {
++            if kind != "bool" && kind != "any" && is_known_operand_type(&kind) {
++                return Some(format!("operator 'not' cannot be applied to {kind}"));
++            }
++        }
++        return None;
++    }
++    if let Some(rest) = value.strip_prefix("await ") {
++        return static_operand_mismatch(rest, vars, signatures, depth + 1);
++    }
++    if let Some(inner) = value.strip_suffix('?') {
++        return static_operand_mismatch(inner, vars, signatures, depth + 1);
++    }
++    // Primary forms: recurse into sub-expressions.
++    if value.len() >= 2
++        && value.starts_with('(')
++        && value.ends_with(')')
++        && matching_paren(value, 0) == Some(value.len() - 1)
++    {
++        return static_operand_mismatch(&value[1..value.len() - 1], vars, signatures, depth + 1);
++    }
++    if value.len() >= 2
++        && ((value.starts_with('[') && value.ends_with(']'))
++            || (value.starts_with('{') && value.ends_with('}')))
++        && matching_delimiter(value, 0) == Some(value.len() - 1)
++    {
++        for item in split_static_args(&value[1..value.len() - 1]) {
++            let item = item.trim();
++            // Map entries: check key and value separately.
++            let parts: Vec<&str> = if value.starts_with('{') {
++                match item.split_once(':') {
++                    Some((key, entry_value)) => vec![key, entry_value],
++                    None => vec![item],
++                }
++            } else {
++                vec![item]
++            };
++            for part in parts {
++                if let Some(mismatch) = static_operand_mismatch(part, vars, signatures, depth + 1) {
++                    return Some(mismatch);
++                }
++            }
++        }
++        return None;
++    }
++    if let Some(open) = value.find('(') {
++        if let Some(close) = matching_paren(value, open) {
++            if close == value.len() - 1 {
++                let callee = value[..open].trim();
++                if let Some((receiver, _)) = callee.rsplit_once('.') {
++                    if let Some(mismatch) =
++                        static_operand_mismatch(receiver, vars, signatures, depth + 1)
++                    {
++                        return Some(mismatch);
++                    }
++                }
++                for arg in split_static_args(&value[open + 1..close]) {
++                    let arg = split_named_static_arg(&arg)
++                        .map(|(_, named_value)| named_value.to_string())
++                        .unwrap_or(arg);
++                    if let Some(mismatch) =
++                        static_operand_mismatch(&arg, vars, signatures, depth + 1)
++                    {
++                        return Some(mismatch);
++                    }
++                }
++                return None;
++            }
++        }
++    }
++    if value.ends_with(']') {
++        if let Some(open) = matching_open_bracket(value) {
++            return static_operand_mismatch(&value[..open], vars, signatures, depth + 1).or_else(
++                || {
++                    static_operand_mismatch(
++                        &value[open + 1..value.len() - 1],
++                        vars,
++                        signatures,
++                        depth + 1,
++                    )
++                },
++            );
++        }
++    }
++    if let Some((receiver, member)) = value.rsplit_once('.') {
++        if !receiver.is_empty()
++            && !member.is_empty()
++            && member
++                .chars()
++                .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
++        {
++            return static_operand_mismatch(receiver, vars, signatures, depth + 1);
++        }
++    }
++    None
++}
++
++/// Byte index of the delimiter matching the one at `open`
++/// (`(`/`[`/`{`), respecting strings and nesting of all kinds.
++fn matching_delimiter(value: &str, open: usize) -> Option<usize> {
++    let bytes = value.as_bytes();
++    let mut stack: Vec<u8> = Vec::new();
++    let mut quote = None;
++    let mut index = open;
++    while index < bytes.len() {
++        let ch = bytes[index];
++        if let Some(q) = quote {
++            if ch == q && bytes[index - 1] != b'\\' {
++                quote = None;
++            }
++            index += 1;
++            continue;
++        }
++        match ch {
++            b'"' | b'\'' => quote = Some(ch),
++            b'(' | b'[' | b'{' => stack.push(ch),
++            b')' | b']' | b'}' => {
++                let expected = match ch {
++                    b')' => b'(',
++                    b']' => b'[',
++                    _ => b'{',
++                };
++                if stack.pop() != Some(expected) {
++                    return None;
++                }
++                if stack.is_empty() {
++                    return Some(index);
++                }
++            }
++            _ => {}
++        }
++        index += 1;
++    }
++    None
++}
++
++/// Byte index of the `[` whose match is the final `]` of `value`.
++fn matching_open_bracket(value: &str) -> Option<usize> {
++    (0..value.len())
++        .filter(|index| value.as_bytes()[*index] == b'[')
++        .find(|index| matching_delimiter(value, *index) == Some(value.len() - 1))
++}
++
++/// Types whose operator behaviour is fully known statically.
++/// Bare identifiers (generic parameters, classes) are excluded so
++/// `T + T` is never flagged.
++fn is_known_operand_type(kind: &str) -> bool {
++    matches!(kind, "number" | "text" | "bool" | "none" | "any")
++        || ["list<", "map<", "option<", "result<", "future<"]
++            .iter()
++            .any(|prefix| kind.starts_with(prefix))
++}
++
+ fn static_expr_type(
+     raw: &str,
+     vars: &HashMap<String, String>,
+@@ -2047,7 +2412,11 @@ fn static_expr_type(
+             }
+         }
+     }
+-    if value.len() >= 2 && value.starts_with('[') && value.ends_with(']') {
++    if value.len() >= 2
++        && value.starts_with('[')
++        && value.ends_with(']')
++        && matching_delimiter(value, 0) == Some(value.len() - 1)
++    {
+         let inner = &value[1..value.len() - 1];
+         let mut item_type: Option<String> = None;
+         for item in split_static_args(inner) {
+@@ -2065,7 +2434,11 @@ fn static_expr_type(
+         }
+         return Some(generic_type("list", item_type.as_deref().unwrap_or("any")));
+     }
+-    if value.len() >= 2 && value.starts_with('{') && value.ends_with('}') {
++    if value.len() >= 2
++        && value.starts_with('{')
++        && value.ends_with('}')
++        && matching_delimiter(value, 0) == Some(value.len() - 1)
++    {
+         let inner = &value[1..value.len() - 1];
+         // Mirror list literals: every entry counts. Taking only
+         // the first entry typed `{"a": 1, "b": "x"}` as
+@@ -2169,13 +2542,31 @@ fn static_expr_type(
+             return Some("bool".into());
+         }
+     }
++    // Top-level arithmetic before the literal shortcut below:
++    // `[1] + [2]` starts with `[`, so the literal check would
++    // type the whole concatenation as bare `list` and lose the
++    // element type. Additive binds looser than multiplicative.
++    for operators in [&["+", "-"][..], &["*", "/", "%"][..]] {
++        if let Some((index, operator)) = find_top_level_operator(value, operators) {
++            let left = static_expr_type(&value[..index], vars, signatures)?;
++            let right = static_expr_type(&value[index + operator.len()..], vars, signatures)?;
++            if left == "any" || right == "any" {
++                return Some("any".into());
++            }
++            return binary_result_type(operator, &left, &right);
++        }
++    }
+     if let Some(kind) = static_literal_type(value) {
+         return Some(kind.to_string());
+     }
+     if let Some(kind) = vars.get(value) {
+         return Some(kind.clone());
+     }
+-    if value.len() >= 2 && value.starts_with('(') && value.ends_with(')') {
++    if value.len() >= 2
++        && value.starts_with('(')
++        && value.ends_with(')')
++        && matching_paren(value, 0) == Some(value.len() - 1)
++    {
+         return static_expr_type(&value[1..value.len() - 1], vars, signatures);
+     }
+     if let Some(open) = value.find('(') {
+@@ -2291,6 +2682,20 @@ fn static_expr_type(
+                 {
+                     return Some("text".into());
+                 }
++                if ch == '+' {
++                    if let (Some(left), Some(right)) = (&left, &right) {
++                        if left.starts_with("list<") && right.starts_with("list<") {
++                            // `[1] + [2]` is `list<number>`; mixed
++                            // element types widen to `list<any>`,
++                            // mirroring list-literal inference.
++                            return Some(if left == right {
++                                left.clone()
++                            } else {
++                                "list<any>".into()
++                            });
++                        }
++                    }
++                }
+                 if left.as_deref() == Some("number") && right.as_deref() == Some("number") {
+                     return Some("number".into());
+                 }
+@@ -2821,6 +3226,85 @@ fn inside_string_literal(line: &str, index: usize) -> bool {
+     in_string
+ }
+ 
++/// The expression a statement line evaluates, for operand
++/// diagnostics: let/assignment right-hand sides, conditions,
++/// `return`/`say`/`raise` values, `for` iterables, and bare
++/// expression/call statements. Headers and declarations that do
++/// not evaluate an expression on this line return `None`.
++fn line_operand_expression(trimmed: &str) -> Option<&str> {
++    for keyword in ["if ", "elif ", "while "] {
++        if let Some(condition) = trimmed.strip_prefix(keyword) {
++            return Some(condition.trim().trim_end_matches(':').trim());
++        }
++    }
++    for keyword in ["return ", "say ", "raise ", "yield "] {
++        if let Some(value) = trimmed.strip_prefix(keyword) {
++            return Some(value.trim());
++        }
++    }
++    if trimmed == "return" || trimmed == "else:" || trimmed == "try:" {
++        return None;
++    }
++    if let Some(rest) = trimmed.strip_prefix("for ") {
++        let (_, iterable) = rest.split_once(" in ")?;
++        return Some(iterable.trim().trim_end_matches(':').trim());
++    }
++    if let Some(rest) = trimmed.strip_prefix("let ") {
++        let (_, right) = rest.split_once('=')?;
++        return (!right.starts_with('=')).then(|| right.trim());
++    }
++    for keyword in [
++        "import ",
++        "export ",
++        "class ",
++        "fn ",
++        "async fn ",
++        "catch ",
++        "break",
++        "continue",
++        "pass",
++    ] {
++        if trimmed.starts_with(keyword) {
++            return None;
++        }
++    }
++    // Assignment (`x = expr`, `a.b = expr`, `xs[0] = expr`): the
++    // first top-level single `=` outside strings/brackets. A `:`
++    // or `(` on the left means an annotation or a call, not an
++    // assignment target.
++    let bytes = trimmed.as_bytes();
++    let mut depth = 0i32;
++    let mut quote = None;
++    let mut index = 0usize;
++    while index < bytes.len() {
++        let ch = bytes[index] as char;
++        if let Some(q) = quote {
++            if ch == q && (index == 0 || bytes[index - 1] != b'\\') {
++                quote = None;
++            }
++        } else {
++            match ch {
++                '"' | '\'' => quote = Some(ch),
++                '(' | '[' | '{' => depth += 1,
++                ')' | ']' | '}' => depth -= 1,
++                '=' if depth == 0
++                    && (index == 0 || !matches!(bytes[index - 1], b'=' | b'<' | b'>' | b'!'))
++                    && bytes.get(index + 1) != Some(&b'=') =>
++                {
++                    let left = trimmed[..index].trim();
++                    if left.contains(':') || left.contains('(') {
++                        return None;
++                    }
++                    return Some(trimmed[index + 1..].trim());
++                }
++                _ => {}
++            }
++        }
++        index += 1;
++    }
++    Some(trimmed)
++}
++
+ fn validate_function_calls(
+     source: &str,
+     file: &Path,
+@@ -2897,6 +3381,27 @@ fn validate_function_calls(
+             }
+             continue;
+         }
++        // Operand diagnostics: flag only combinations the runtime
++        // would reject with `invalid operation`, using the types
++        // in scope on this line (before this line's own `let` or
++        // branch narrowing is applied).
++        let operand_expression = if !class_stack.is_empty() {
++            static_field_declaration(trimmed).and_then(|(_, _, initializer)| initializer)
++        } else {
++            None
++        };
++        let operand_expression = operand_expression
++            .as_deref()
++            .or_else(|| line_operand_expression(trimmed));
++        if let Some(expression) = operand_expression {
++            if let Some(mismatch) = static_operand_mismatch(expression, &vars, &signatures, 0) {
++                return Err(format!(
++                    "TypeError at {}:{}:1: {mismatch}",
++                    file.display(),
++                    line_index + 1
++                ));
++            }
++        }
+         if let Some(condition) = trimmed
+             .strip_prefix("if ")
+             .or_else(|| trimmed.strip_prefix("while "))
+@@ -3443,6 +3948,90 @@ mod zepa_error_tests {
+             .expect("receiver supplies self implicitly");
+     }
+ 
++    #[test]
++    fn text_ordering_compares_lexicographically_at_runtime() {
++        // The C backend already compared text with `strcmp` and
++        // the static checker typed `text < text` as bool, but the
++        // Rust runtime rejected it with `invalid operation`.
++        let output = run_source(
++            "say \"apple\" < \"banana\"\nsay \"banana\" > \"apple\"\nsay \"same\" <= \"same\"\nsay \"same\" >= \"same\"\nsay \"Z\" < \"a\"\nlet word = \"mango\"\nif word > \"apple\" and word < \"zebra\":\n    say \"in range\"\n",
++        )
++        .expect("text ordering must evaluate");
++        assert_eq!(output, "true\ntrue\ntrue\ntrue\ntrue\nin range\n");
++        // Mixed ordering still fails at runtime.
++        assert!(run_source("say \"a\" < 1\n").is_err());
++    }
++
++    #[test]
++    fn operand_diagnostics_flag_invalid_combinations() {
++        for (source, expected) in [
++            (
++                "let value = 1 + \"a\"\n",
++                "operator '+' cannot be applied to number and text",
++            ),
++            (
++                "let value = \"a\" - \"b\"\n",
++                "operator '-' cannot be applied to text and text",
++            ),
++            (
++                "let value = true and 1\n",
++                "operator 'and' cannot be applied to bool and number",
++            ),
++            ("say not 1\n", "operator 'not' cannot be applied to number"),
++            (
++                "let value = -\"a\"\n",
++                "operator '-' cannot be applied to text",
++            ),
++            (
++                "let value = [1] + 2\n",
++                "operator '+' cannot be applied to list<number> and number",
++            ),
++            (
++                "fn show(value):\n    return value\nsay show(1 + \"a\")\n",
++                "operator '+' cannot be applied to number and text",
++            ),
++            (
++                "if 1 < \"a\":\n    say \"x\"\n",
++                "operator '<' cannot be applied to number and text",
++            ),
++            (
++                "fn bad() -> number:\n    return \"a\" * 2\n",
++                "operator '*' cannot be applied to text and number",
++            ),
++            (
++                "let count: number = 1\nsay count + \"a\"\n",
++                "operator '+' cannot be applied to number and text",
++            ),
++        ] {
++            let error = validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
++                .expect_err("invalid operand combination must be diagnosed");
++            assert!(error.contains(expected), "{source:?}: {error}");
++            assert!(error.starts_with("TypeError at main.zp:"), "{error}");
++        }
++    }
++
++    #[test]
++    fn operand_diagnostics_accept_valid_and_unknown_operands() {
++        // Text ordering, list concatenation, unary forms, equality
++        // of unlike types, and unknown/generic operands are never
++        // flagged: only combinations the runtime rejects.
++        let source = "let less = \"apple\" < \"banana\"\nlet xs: list<number> = [1] + [2]\nlet mixed = [1] + [\"a\"]\nlet negated = not true\nlet below = -5\nlet spread = 3 - -2\nlet equal = 1 == \"a\"\nfn add<T>(left: T, right: T):\n    return left + right\nfn combine(left, right):\n    return left + right\nsay xs\n";
++        validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
++            .expect("valid and unknown operands must not be flagged");
++        // List concatenation carries its element type, so a wrong
++        // annotation is caught instead of silently skipped.
++        let error = validate_function_calls(
++            "let words: list<text> = [1] + [2]\n",
++            Path::new("main.zp"),
++            &HashMap::new(),
++        )
++        .expect_err("list<number> concatenation must not pass as list<text>");
++        assert!(
++            error.contains("expects list<text>, got list<number>"),
++            "{error}"
++        );
++    }
++
+     #[test]
+     fn comment_and_string_call_mentions_are_not_type_checked() {
+         // Regression (api template, 2026-12-25): a comment mentioning
+diff --git a/native/src/lsp.rs b/native/src/lsp.rs
+index d8ea2b5..a9fbb88 100644
+--- a/native/src/lsp.rs
++++ b/native/src/lsp.rs
+@@ -646,6 +646,39 @@ fn source_prefix(
+         .to_string()
+ }
+ 
++/// Full identifier at the cursor, expanded in both directions.
++/// Hover/definition must not use `source_prefix`: a mid-word cursor
++/// would yield a truncated fragment matching no declaration.
++/// Completion keeps the prefix (it filters by what was typed so far).
++/// A cursor immediately after a word still resolves to that word.
++fn word_at_position(
++    source: &str,
++    line: usize,
++    character: usize,
++    encoding: PositionEncoding,
++) -> String {
++    let line_text = source.lines().nth(line).unwrap_or("");
++    let chars: Vec<char> = line_text.chars().collect();
++    let index = encoding.char_index_for_column(line_text, character);
++    let is_identifier = |value: char| value.is_ascii_alphanumeric() || value == '_';
++    let anchor = if chars.get(index).is_some_and(|value| is_identifier(*value)) {
++        index
++    } else if index > 0 && is_identifier(chars[index - 1]) {
++        index - 1
++    } else {
++        return String::new();
++    };
++    let mut start = anchor;
++    while start > 0 && is_identifier(chars[start - 1]) {
++        start -= 1;
++    }
++    let mut end = anchor + 1;
++    while end < chars.len() && is_identifier(chars[end]) {
++        end += 1;
++    }
++    chars[start..end].iter().collect()
++}
++
+ fn encoded_span_range(
+     source: &str,
+     span: &crate::lexer::SourceSpan,
+@@ -1246,7 +1279,7 @@ fn hover_response(message: &Value, state: &LspState) -> Value {
+     let character = message["params"]["position"]["character"]
+         .as_u64()
+         .unwrap_or(0) as usize;
+-    let word = source_prefix(&source, line, character, state.position_encoding);
++    let word = word_at_position(&source, line, character, state.position_encoding);
+     let program = crate::ast::parse_program(&source).ok();
+     let description = program.as_ref().and_then(|program| {
+         program
+@@ -1315,7 +1348,7 @@ fn definition_response(message: &Value, state: &LspState) -> Value {
+         .map(|document| document.text.clone())
+         .unwrap_or_default();
+     let position = &message["params"]["position"];
+-    let word = source_prefix(
++    let word = word_at_position(
+         &source,
+         position["line"].as_u64().unwrap_or(0) as usize,
+         position["character"].as_u64().unwrap_or(0) as usize,
+@@ -2334,6 +2367,114 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn hover_and_definition_resolve_mid_word() {
++        let uri = "file:///mid-word.zp";
++        let _ = handle_message(&json!({
++            "jsonrpc": "2.0", "method": "textDocument/didOpen",
++            "params": {"textDocument": {"uri": uri, "text": "let greeting = \"hi\"\nsay greeting\n"}}
++        }));
++        // greeting spans columns 4..12 on line 1: start, middle, end.
++        for character in [4, 8, 11, 12] {
++            let hover = handle_message(&json!({
++                "jsonrpc": "2.0", "id": 201, "method": "textDocument/hover",
++                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
++            }))
++            .unwrap();
++            assert!(
++                hover["result"]["contents"]["value"]
++                    .as_str()
++                    .unwrap_or("")
++                    .contains("binding `greeting`"),
++                "hover at character {character}: {hover}"
++            );
++            let definition = handle_message(&json!({
++                "jsonrpc": "2.0", "id": 202, "method": "textDocument/definition",
++                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
++            }))
++            .unwrap();
++            assert_eq!(
++                definition["result"][0]["uri"], uri,
++                "definition at {character}"
++            );
++            assert_eq!(definition["result"][0]["range"]["start"]["line"], 0);
++            assert_eq!(definition["result"][0]["range"]["start"]["character"], 4);
++        }
++        // Off-word positions stay null (space before greeting, `say`).
++        for character in [3] {
++            let hover = handle_message(&json!({
++                "jsonrpc": "2.0", "id": 203, "method": "textDocument/hover",
++                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
++            }))
++            .unwrap();
++            assert_eq!(hover["result"], Value::Null, "hover at {character}");
++        }
++    }
++
++    #[test]
++    fn hover_resolves_keyword_and_builtin_mid_word() {
++        let uri = "file:///mid-word-keyword.zp";
++        let _ = handle_message(&json!({
++            "jsonrpc": "2.0", "method": "textDocument/didOpen",
++            "params": {"textDocument": {"uri": uri, "text": "trait Greeter:\n    pass\nlet t = spawn(1)\n"}}
++        }));
++        let keyword = handle_message(&json!({
++            "jsonrpc": "2.0", "id": 204, "method": "textDocument/hover",
++            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 2}}
++        }))
++        .unwrap();
++        assert!(keyword["result"]["contents"]["value"]
++            .as_str()
++            .unwrap_or("")
++            .contains("reusable behavior contract"));
++        // spawn spans columns 8..13 on line 2; probe mid-word.
++        let builtin = handle_message(&json!({
++            "jsonrpc": "2.0", "id": 205, "method": "textDocument/hover",
++            "params": {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 10}}
++        }))
++        .unwrap();
++        assert!(
++            builtin["result"]["contents"]["value"]
++                .as_str()
++                .unwrap_or("")
++                .contains("async builtin `spawn`"),
++            "{builtin}"
++        );
++    }
++
++    #[test]
++    fn word_at_position_respects_utf16_columns() {
++        // Emoji is 2 UTF-16 units: `say "😀" greeting` puts greeting at
++        // UTF-16 columns 9..17, char index 8..16.
++        let source = "let greeting = 1\nsay \"\u{1F600}\" greeting\n";
++        for character in [9, 13, 17] {
++            assert_eq!(
++                super::word_at_position(source, 1, character, super::PositionEncoding::Utf16),
++                "greeting",
++                "utf-16 character {character}"
++            );
++        }
++        // Same text under utf-8: emoji is 4 bytes, greeting at 11..19.
++        assert_eq!(
++            super::word_at_position(source, 1, 15, super::PositionEncoding::Utf8),
++            "greeting"
++        );
++        assert_eq!(
++            super::word_at_position(source, 1, 0, super::PositionEncoding::Utf16),
++            "say"
++        );
++        // Immediately after a word still resolves to it; on the quote
++        // after the following space there is no word.
++        assert_eq!(
++            super::word_at_position(source, 1, 3, super::PositionEncoding::Utf16),
++            "say"
++        );
++        assert_eq!(
++            super::word_at_position(source, 1, 4, super::PositionEncoding::Utf16),
++            ""
++        );
++    }
++
+     #[test]
+     fn definition_returns_parser_span_location() {
+         let uri = "file:///definition.zp";
+diff --git a/native/src/project.rs b/native/src/project.rs
+index 2a83efc..327d807 100644
+--- a/native/src/project.rs
++++ b/native/src/project.rs
+@@ -15,8 +15,8 @@ use crate::registry::{
+ use crate::value::{Param, StaticSignature};
+ 
+ use super::{
+-    manifest_value, parse_diagnostic, read_limited_text, run, validate_function_calls,
+-    validate_function_returns, validate_function_signatures,
++    manifest_value, parse_diagnostic, read_limited_text, run, run_captured,
++    validate_function_calls, validate_function_returns, validate_function_signatures,
+ };
+ 
+ /// Resolve the project manifest: `zepa.toml` is primary; a legacy
+@@ -2677,41 +2677,75 @@ struct TestResult {
+     path: PathBuf,
+     passed: bool,
+     error: Option<String>,
++    /// Captured `say` output; only populated in `--json` mode, where it is
++    /// reported per case instead of polluting stdout.
++    output: String,
+ }
+ 
+ fn json_escape(value: &str) -> String {
+-    value
+-        .replace('\\', "\\\\")
+-        .replace('"', "\\\"")
+-        .replace('\n', "\\n")
+-        .replace('\r', "\\r")
++    let mut escaped = String::with_capacity(value.len());
++    for character in value.chars() {
++        match character {
++            '\\' => escaped.push_str("\\\\"),
++            '"' => escaped.push_str("\\\""),
++            '\n' => escaped.push_str("\\n"),
++            '\r' => escaped.push_str("\\r"),
++            '\t' => escaped.push_str("\\t"),
++            control if control.is_control() => {
++                escaped.push_str(&format!("\\u{:04x}", control as u32));
++            }
++            other => escaped.push(other),
++        }
++    }
++    escaped
+ }
+ 
+-fn print_test_report(results: &[TestResult], skipped: usize, json: bool) {
++/// `zepa.test` schema_version 1 error envelope, mirroring the
++/// `ZEPA-USAGE-001` diagnostic shape used by check/fmt/lint/doctor.
++/// Counts stay present (zero) so consumers parse one shape for every
++/// `--json` outcome: pass, test failure, IO error, and usage error.
++pub(crate) fn test_json_error_envelope(code: &str, kind: &str, message: &str) -> String {
++    format!(
++        "{{\"ok\":false,\"schema\":\"zepa.test\",\"schema_version\":1,\"passed\":0,\"failed\":0,\"skipped\":0,\"tests\":[],\"diagnostics\":[{{\"code\":\"{}\",\"kind\":\"{}\",\"severity\":\"error\",\"file\":\"\",\"line\":0,\"column\":0,\"message\":\"{}\"}}]}}",
++        json_escape(code),
++        json_escape(kind),
++        json_escape(message)
++    )
++}
++
++fn test_report_json(results: &[TestResult], skipped: usize) -> String {
+     let passed = results.iter().filter(|result| result.passed).count();
+     let failed = results.len() - passed;
++    let cases = results
++        .iter()
++        .map(|result| {
++            let error = result
++                .error
++                .as_deref()
++                .map(|value| format!("\"{}\"", json_escape(value)))
++                .unwrap_or_else(|| "null".to_string());
++            format!(
++                "{{\"path\":\"{}\",\"passed\":{},\"error\":{},\"output\":\"{}\"}}",
++                json_escape(&result.path.display().to_string()),
++                result.passed,
++                error,
++                json_escape(&result.output)
++            )
++        })
++        .collect::<Vec<_>>()
++        .join(",");
++    format!(
++        "{{\"ok\":{},\"schema\":\"zepa.test\",\"schema_version\":1,\"passed\":{passed},\"failed\":{failed},\"skipped\":{skipped},\"tests\":[{cases}]}}",
++        failed == 0
++    )
++}
++
++fn print_test_report(results: &[TestResult], skipped: usize, json: bool) {
+     if json {
+-        let cases = results
+-            .iter()
+-            .map(|result| {
+-                let error = result
+-                    .error
+-                    .as_deref()
+-                    .map(|value| format!("\"{}\"", json_escape(value)))
+-                    .unwrap_or_else(|| "null".to_string());
+-                format!(
+-                    "{{\"path\":\"{}\",\"passed\":{},\"error\":{}}}",
+-                    json_escape(&result.path.display().to_string()),
+-                    result.passed,
+-                    error
+-                )
+-            })
+-            .collect::<Vec<_>>()
+-            .join(",");
+-        println!(
+-            "{{\"passed\":{passed},\"failed\":{failed},\"skipped\":{skipped},\"tests\":[{cases}]}}"
+-        );
++        println!("{}", test_report_json(results, skipped));
+     } else {
++        let passed = results.iter().filter(|result| result.passed).count();
++        let failed = results.len() - passed;
+         println!("test result: {passed} passed; {failed} failed; {skipped} skipped");
+     }
+ }
+@@ -2735,8 +2769,17 @@ fn test_module_base(path: &Path) -> PathBuf {
+ }
+ 
+ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize, String> {
++    // In --json mode every failure path still emits exactly one JSON
++    // envelope on stdout; the caller only sets the exit code.
++    let fail = |code: &str, kind: &str, message: String| -> String {
++        if options.json {
++            println!("{}", test_json_error_envelope(code, kind, &message));
++        }
++        message
++    };
+     let mut files = Vec::new();
+-    collect_test_files(dir, &mut files)?;
++    collect_test_files(dir, &mut files)
++        .map_err(|message| fail("ZEPA-IO-001", "IOError", message))?;
+     files.sort();
+     let selected = files
+         .into_iter()
+@@ -2749,20 +2792,27 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
+         })
+         .collect::<Vec<_>>();
+     if selected.is_empty() {
+-        return Err(match &options.filter {
++        let message = match &options.filter {
+             Some(filter) => format!(
+                 "no test files matched filter `{filter}` in {}",
+                 dir.display()
+             ),
+             None => format!("no *_test.zp files found in {}", dir.display()),
+-        });
++        };
++        return Err(fail("ZEPA-TEST-001", "TestError", message));
+     }
+ 
+     let selected_count = selected.len();
+     let mut results = Vec::new();
+     for path in selected {
+         let base = test_module_base(&path);
+-        let outcome = read_limited_text(&path, "test read").and_then(|source| run(&source, &base));
++        // --json: capture program output per case so stdout carries only
++        // the report envelope. Human mode keeps live `say` output.
++        let (output, outcome) = match read_limited_text(&path, "test read") {
++            Ok(source) if options.json => run_captured(&source, &base),
++            Ok(source) => (String::new(), run(&source, &base)),
++            Err(error) => (String::new(), Err(error)),
++        };
+         match outcome {
+             Ok(()) => {
+                 if !options.json {
+@@ -2772,6 +2822,7 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
+                     path,
+                     passed: true,
+                     error: None,
++                    output,
+                 });
+             }
+             Err(error) => {
+@@ -2782,6 +2833,7 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
+                     path,
+                     passed: false,
+                     error: Some(error),
++                    output,
+                 });
+                 if options.fail_fast {
+                     break;
+@@ -4943,3 +4995,57 @@ mod package_extract_tests {
+         let _ = fs::remove_dir_all(root);
+     }
+ }
++
++#[cfg(test)]
++mod test_json_envelope_tests {
++    use super::{test_json_error_envelope, test_report_json, TestResult};
++    use std::path::PathBuf;
++
++    #[test]
++    fn report_is_zepa_test_envelope_with_captured_output() {
++        let results = vec![
++            TestResult {
++                path: PathBuf::from("tests/a_test.zp"),
++                passed: true,
++                error: None,
++                output: "hello\t\"world\"\n".to_string(),
++            },
++            TestResult {
++                path: PathBuf::from("tests/b_test.zp"),
++                passed: false,
++                error: Some("boom\u{1}".to_string()),
++                output: "before\n".to_string(),
++            },
++        ];
++        let value: serde_json::Value =
++            serde_json::from_str(&test_report_json(&results, 1)).expect("single JSON value");
++        assert_eq!(value["ok"], false);
++        assert_eq!(value["schema"], "zepa.test");
++        assert_eq!(value["schema_version"], 1);
++        assert_eq!(value["passed"], 1);
++        assert_eq!(value["failed"], 1);
++        assert_eq!(value["skipped"], 1);
++        assert_eq!(value["tests"][0]["output"], "hello\t\"world\"\n");
++        assert_eq!(value["tests"][0]["error"], serde_json::Value::Null);
++        assert_eq!(value["tests"][1]["output"], "before\n");
++        assert_eq!(value["tests"][1]["error"], "boom\u{1}");
++    }
++
++    #[test]
++    fn error_envelope_mirrors_usage_diagnostic_shape() {
++        let value: serde_json::Value = serde_json::from_str(&test_json_error_envelope(
++            "ZEPA-USAGE-001",
++            "UsageError",
++            "unknown test option: --bogus",
++        ))
++        .expect("single JSON value");
++        assert_eq!(value["ok"], false);
++        assert_eq!(value["schema"], "zepa.test");
++        assert_eq!(value["schema_version"], 1);
++        assert_eq!(value["passed"], 0);
++        assert_eq!(value["tests"].as_array().map(Vec::len), Some(0));
++        assert_eq!(value["diagnostics"][0]["code"], "ZEPA-USAGE-001");
++        assert_eq!(value["diagnostics"][0]["kind"], "UsageError");
++        assert_eq!(value["diagnostics"][0]["severity"], "error");
++    }
++}
+diff --git a/native/tests/core.rs b/native/tests/core.rs
+index d0ef483..13466f9 100644
+--- a/native/tests/core.rs
++++ b/native/tests/core.rs
+@@ -6214,3 +6214,78 @@ fn logical_operators_short_circuit_unreachable_rhs() {
+         "short circuit passed\n"
+     );
+ }
++
++#[test]
++fn test_json_envelope_captures_output_and_errors() {
++    let root = std::env::temp_dir().join(format!("zepa-test-json-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&root);
++    let tests = root.join("tests");
++    std::fs::create_dir_all(&tests).unwrap();
++    std::fs::write(
++        tests.join("hello_test.zp"),
++        "say \"hello from test\"\nassert(1 == 1, \"one\")\n",
++    )
++    .unwrap();
++
++    // Passing say-printing test: stdout is exactly one JSON envelope,
++    // program output captured per case.
++    let output = Command::new(binary())
++        .args(["test", tests.to_str().unwrap(), "--json"])
++        .output()
++        .unwrap();
++    assert!(output.status.success(), "{output:?}");
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    let value: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
++    assert_eq!(value["ok"], true);
++    assert_eq!(value["schema"], "zepa.test");
++    assert_eq!(value["schema_version"], 1);
++    assert_eq!(value["passed"], 1);
++    assert_eq!(value["failed"], 0);
++    assert_eq!(value["tests"][0]["output"], "hello from test\n");
++    assert_eq!(value["tests"][0]["error"], serde_json::Value::Null);
++
++    // Failing test: ok=false envelope, exit 1, output before failure kept.
++    std::fs::write(
++        tests.join("hello_test.zp"),
++        "say \"before fail\"\nassert(1 == 2, \"math\")\n",
++    )
++    .unwrap();
++    let output = Command::new(binary())
++        .args(["test", tests.to_str().unwrap(), "--json"])
++        .output()
++        .unwrap();
++    assert_eq!(output.status.code(), Some(1));
++    let value: serde_json::Value =
++        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
++    assert_eq!(value["ok"], false);
++    assert_eq!(value["failed"], 1);
++    assert_eq!(value["tests"][0]["output"], "before fail\n");
++    assert!(value["tests"][0]["error"].as_str().is_some());
++
++    // Missing directory: JSON error envelope, exit 1 (was silent).
++    let missing = root.join("nope");
++    let output = Command::new(binary())
++        .args(["test", missing.to_str().unwrap(), "--json"])
++        .output()
++        .unwrap();
++    assert_eq!(output.status.code(), Some(1));
++    let value: serde_json::Value =
++        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
++    assert_eq!(value["ok"], false);
++    assert_eq!(value["schema"], "zepa.test");
++    assert_eq!(value["diagnostics"][0]["code"], "ZEPA-IO-001");
++
++    // Usage error with --json: envelope, exit 2, either flag order.
++    for args in [
++        vec!["test", "--bogus", "--json"],
++        vec!["test", "--json", "--bogus"],
++    ] {
++        let output = Command::new(binary()).args(&args).output().unwrap();
++        assert_eq!(output.status.code(), Some(2), "{args:?}");
++        let value: serde_json::Value =
++            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
++        assert_eq!(value["diagnostics"][0]["code"], "ZEPA-USAGE-001");
++    }
++
++    let _ = std::fs::remove_dir_all(&root);
++}
