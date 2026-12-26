@@ -181,3 +181,5 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
 
 
 - Mega-7 (master 369e736, 2026-12-26): parser diagnostics + next-19 registry/cache/examples/diagnostics/selfhost, parser patch then mega-7 patch in one combined commit. Claimed Rust tests 426 (412 verified in CI #1287 Rust job); full-evidence CI dispatched on final head to verify — 426 not CI-verified until that Rust job reports it. self_hosted=false.
+
+- B4+mega-8 (master `953d193`, 2026-12-27, one combined commit): seed `try` lowering fixed — root cause was `compile.py` missing `try` handling in seed lowering (`seed_lowering`/`native_independent`); mega-8 operand text, `test --json`, LSP hover. Claimed Rust tests 434, not CI-verified until full-evidence CI reports on this head; do not claim the 434 count or B4 proof until that run is green. `self_hosted=false`.
