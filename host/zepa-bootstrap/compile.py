@@ -349,6 +349,26 @@ def _parse_stmt(lines, idx, indent):
         body, end = _parse_block(lines, idx + 1, body_indent)
         return {"kind": "for", "var": var, "iterable": iterable, "body": body}, end
 
+    if text == "try:":
+        body_indent = lines[idx + 1][0]
+        body, end = _parse_block(lines, idx + 1, body_indent)
+        binding = None
+        handler = []
+        if end < len(lines) and lines[end][0] == indent:
+            clause = lines[end][1]
+            for keyword in ("catch", "except"):
+                if clause == keyword + ":" or clause.startswith(keyword + " "):
+                    rest = clause[len(keyword):].rstrip(":").strip()
+                    binding = rest or None
+                    h_indent = lines[end + 1][0]
+                    handler, end = _parse_block(lines, end + 1, h_indent)
+                    break
+        return {"kind": "try", "body": body, "binding": binding,
+                "handler": handler}, end
+    if text == "raise" or text.startswith("raise "):
+        expr = text[5:].strip()
+        return {"kind": "raise",
+                "expr": _parse_expr(expr) if expr else None}, idx + 1
     if text == "break":
         return {"kind": "break"}, idx + 1
     if text == "continue":
@@ -517,6 +537,20 @@ def _lower(program, stmt, base=None, loop=None):
         loop[kind].append(base)  # patched by enclosing loop
     elif kind == "expr":
         instrs = _compile_expr(stmt["expr"], base) + [{"op": "pop"}]
+    elif kind == "raise":
+        instrs = (_compile_expr(stmt["expr"], base) if stmt["expr"] is not None
+                  else [{"op": "const", "value": None}]) + [{"op": "raise"}]
+    elif kind == "try":
+        instrs = [{"op": "try_begin", "target": 0, "binding": stmt["binding"]}]
+        for s in stmt["body"]:
+            instrs += _lower(program, s, base + len(instrs), loop)
+        instrs.append({"op": "try_end"})
+        jmp_local = len(instrs)
+        instrs.append({"op": "jump", "target": 0})
+        instrs[0]["target"] = base + len(instrs)
+        for s in stmt["handler"]:
+            instrs += _lower(program, s, base + len(instrs), loop)
+        instrs[jmp_local]["target"] = base + len(instrs)
     elif kind == "if":
         instrs = _compile_expr(stmt["cond"], base)
         jf_local = len(instrs)

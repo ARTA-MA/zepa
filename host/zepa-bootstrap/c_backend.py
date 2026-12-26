@@ -1765,13 +1765,37 @@ def emit_c(program, out_path):
                     lines.append("  if (ib == 0) zepa_fail(\"division by zero\");")
                     lines.append("  push(&st, vnum(from_int(ia % ib)));")
                 elif op == "less":
-                    lines.append("  push(&st, vbool(ia < ib));")
+                    # Text ordering is lexicographic, matching the
+                    # Rust runtime and the owned C backend; mixed
+                    # ordering is an invalid operation, not a
+                    # numeric coercion of the text.
+                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) < 0));")
+                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia < ib));")
+                    lines.append("  else zepa_fail(\"invalid operation\");")
                 elif op == "less_equal":
-                    lines.append("  push(&st, vbool(ia <= ib));")
+                    # Text ordering is lexicographic, matching the
+                    # Rust runtime and the owned C backend; mixed
+                    # ordering is an invalid operation, not a
+                    # numeric coercion of the text.
+                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) <= 0));")
+                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia <= ib));")
+                    lines.append("  else zepa_fail(\"invalid operation\");")
                 elif op == "greater":
-                    lines.append("  push(&st, vbool(ia > ib));")
+                    # Text ordering is lexicographic, matching the
+                    # Rust runtime and the owned C backend; mixed
+                    # ordering is an invalid operation, not a
+                    # numeric coercion of the text.
+                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) > 0));")
+                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia > ib));")
+                    lines.append("  else zepa_fail(\"invalid operation\");")
                 elif op == "greater_equal":
-                    lines.append("  push(&st, vbool(ia >= ib));")
+                    # Text ordering is lexicographic, matching the
+                    # Rust runtime and the owned C backend; mixed
+                    # ordering is an invalid operation, not a
+                    # numeric coercion of the text.
+                    lines.append("  if (a->kind == VK_STR && b->kind == VK_STR) push(&st, vbool(strcmp(a->str, b->str) >= 0));")
+                    lines.append("  else if (a->kind == VK_NUM && b->kind == VK_NUM) push(&st, vbool(ia >= ib));")
+                    lines.append("  else zepa_fail(\"invalid operation\");")
                 elif op == "equal":
                     lines.append("  push(&st, vbool(values_equal(a, b)));")
                 elif op == "not_equal":

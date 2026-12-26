@@ -15,8 +15,8 @@ use crate::registry::{
 use crate::value::{Param, StaticSignature};
 
 use super::{
-    manifest_value, parse_diagnostic, read_limited_text, run, validate_function_calls,
-    validate_function_returns, validate_function_signatures,
+    manifest_value, parse_diagnostic, read_limited_text, run, run_captured,
+    validate_function_calls, validate_function_returns, validate_function_signatures,
 };
 
 /// Resolve the project manifest: `zepa.toml` is primary; a legacy
@@ -2677,41 +2677,75 @@ struct TestResult {
     path: PathBuf,
     passed: bool,
     error: Option<String>,
+    /// Captured `say` output; only populated in `--json` mode, where it is
+    /// reported per case instead of polluting stdout.
+    output: String,
 }
 
 fn json_escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            control if control.is_control() => {
+                escaped.push_str(&format!("\\u{:04x}", control as u32));
+            }
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// `zepa.test` schema_version 1 error envelope, mirroring the
+/// `ZEPA-USAGE-001` diagnostic shape used by check/fmt/lint/doctor.
+/// Counts stay present (zero) so consumers parse one shape for every
+/// `--json` outcome: pass, test failure, IO error, and usage error.
+pub(crate) fn test_json_error_envelope(code: &str, kind: &str, message: &str) -> String {
+    format!(
+        "{{\"ok\":false,\"schema\":\"zepa.test\",\"schema_version\":1,\"passed\":0,\"failed\":0,\"skipped\":0,\"tests\":[],\"diagnostics\":[{{\"code\":\"{}\",\"kind\":\"{}\",\"severity\":\"error\",\"file\":\"\",\"line\":0,\"column\":0,\"message\":\"{}\"}}]}}",
+        json_escape(code),
+        json_escape(kind),
+        json_escape(message)
+    )
+}
+
+fn test_report_json(results: &[TestResult], skipped: usize) -> String {
+    let passed = results.iter().filter(|result| result.passed).count();
+    let failed = results.len() - passed;
+    let cases = results
+        .iter()
+        .map(|result| {
+            let error = result
+                .error
+                .as_deref()
+                .map(|value| format!("\"{}\"", json_escape(value)))
+                .unwrap_or_else(|| "null".to_string());
+            format!(
+                "{{\"path\":\"{}\",\"passed\":{},\"error\":{},\"output\":\"{}\"}}",
+                json_escape(&result.path.display().to_string()),
+                result.passed,
+                error,
+                json_escape(&result.output)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"ok\":{},\"schema\":\"zepa.test\",\"schema_version\":1,\"passed\":{passed},\"failed\":{failed},\"skipped\":{skipped},\"tests\":[{cases}]}}",
+        failed == 0
+    )
 }
 
 fn print_test_report(results: &[TestResult], skipped: usize, json: bool) {
-    let passed = results.iter().filter(|result| result.passed).count();
-    let failed = results.len() - passed;
     if json {
-        let cases = results
-            .iter()
-            .map(|result| {
-                let error = result
-                    .error
-                    .as_deref()
-                    .map(|value| format!("\"{}\"", json_escape(value)))
-                    .unwrap_or_else(|| "null".to_string());
-                format!(
-                    "{{\"path\":\"{}\",\"passed\":{},\"error\":{}}}",
-                    json_escape(&result.path.display().to_string()),
-                    result.passed,
-                    error
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        println!(
-            "{{\"passed\":{passed},\"failed\":{failed},\"skipped\":{skipped},\"tests\":[{cases}]}}"
-        );
+        println!("{}", test_report_json(results, skipped));
     } else {
+        let passed = results.iter().filter(|result| result.passed).count();
+        let failed = results.len() - passed;
         println!("test result: {passed} passed; {failed} failed; {skipped} skipped");
     }
 }
@@ -2735,8 +2769,17 @@ fn test_module_base(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize, String> {
+    // In --json mode every failure path still emits exactly one JSON
+    // envelope on stdout; the caller only sets the exit code.
+    let fail = |code: &str, kind: &str, message: String| -> String {
+        if options.json {
+            println!("{}", test_json_error_envelope(code, kind, &message));
+        }
+        message
+    };
     let mut files = Vec::new();
-    collect_test_files(dir, &mut files)?;
+    collect_test_files(dir, &mut files)
+        .map_err(|message| fail("ZEPA-IO-001", "IOError", message))?;
     files.sort();
     let selected = files
         .into_iter()
@@ -2749,20 +2792,27 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
         })
         .collect::<Vec<_>>();
     if selected.is_empty() {
-        return Err(match &options.filter {
+        let message = match &options.filter {
             Some(filter) => format!(
                 "no test files matched filter `{filter}` in {}",
                 dir.display()
             ),
             None => format!("no *_test.zp files found in {}", dir.display()),
-        });
+        };
+        return Err(fail("ZEPA-TEST-001", "TestError", message));
     }
 
     let selected_count = selected.len();
     let mut results = Vec::new();
     for path in selected {
         let base = test_module_base(&path);
-        let outcome = read_limited_text(&path, "test read").and_then(|source| run(&source, &base));
+        // --json: capture program output per case so stdout carries only
+        // the report envelope. Human mode keeps live `say` output.
+        let (output, outcome) = match read_limited_text(&path, "test read") {
+            Ok(source) if options.json => run_captured(&source, &base),
+            Ok(source) => (String::new(), run(&source, &base)),
+            Err(error) => (String::new(), Err(error)),
+        };
         match outcome {
             Ok(()) => {
                 if !options.json {
@@ -2772,6 +2822,7 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
                     path,
                     passed: true,
                     error: None,
+                    output,
                 });
             }
             Err(error) => {
@@ -2782,6 +2833,7 @@ pub(crate) fn run_zepa_tests(dir: &Path, options: &TestOptions) -> Result<usize,
                     path,
                     passed: false,
                     error: Some(error),
+                    output,
                 });
                 if options.fail_fast {
                     break;
@@ -4941,5 +4993,59 @@ mod package_extract_tests {
         let error = validate_project(&root).expect_err("unknown permission must fail check");
         assert!(error.contains("unknown permissions key"), "{error}");
         let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod test_json_envelope_tests {
+    use super::{test_json_error_envelope, test_report_json, TestResult};
+    use std::path::PathBuf;
+
+    #[test]
+    fn report_is_zepa_test_envelope_with_captured_output() {
+        let results = vec![
+            TestResult {
+                path: PathBuf::from("tests/a_test.zp"),
+                passed: true,
+                error: None,
+                output: "hello\t\"world\"\n".to_string(),
+            },
+            TestResult {
+                path: PathBuf::from("tests/b_test.zp"),
+                passed: false,
+                error: Some("boom\u{1}".to_string()),
+                output: "before\n".to_string(),
+            },
+        ];
+        let value: serde_json::Value =
+            serde_json::from_str(&test_report_json(&results, 1)).expect("single JSON value");
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["schema"], "zepa.test");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["passed"], 1);
+        assert_eq!(value["failed"], 1);
+        assert_eq!(value["skipped"], 1);
+        assert_eq!(value["tests"][0]["output"], "hello\t\"world\"\n");
+        assert_eq!(value["tests"][0]["error"], serde_json::Value::Null);
+        assert_eq!(value["tests"][1]["output"], "before\n");
+        assert_eq!(value["tests"][1]["error"], "boom\u{1}");
+    }
+
+    #[test]
+    fn error_envelope_mirrors_usage_diagnostic_shape() {
+        let value: serde_json::Value = serde_json::from_str(&test_json_error_envelope(
+            "ZEPA-USAGE-001",
+            "UsageError",
+            "unknown test option: --bogus",
+        ))
+        .expect("single JSON value");
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["schema"], "zepa.test");
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["passed"], 0);
+        assert_eq!(value["tests"].as_array().map(Vec::len), Some(0));
+        assert_eq!(value["diagnostics"][0]["code"], "ZEPA-USAGE-001");
+        assert_eq!(value["diagnostics"][0]["kind"], "UsageError");
+        assert_eq!(value["diagnostics"][0]["severity"], "error");
     }
 }

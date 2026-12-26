@@ -480,13 +480,16 @@ export fn seed_compile_try(lines, index, instructions, locals, indent, loop_dept
         return {"error": "missing_catch", "instructions": instructions, "locals": locals, "next": index}
     let catch_header = trim(lines[catch_index])
     let catch_binding = none
-    if catch_header == "catch:":
+    if catch_header == "catch:" or catch_header == "except:":
         catch_binding = none
     else:
         if starts_with(catch_header, "catch ") and ends_with(catch_header, ":"):
             catch_binding = trim(substring(catch_header, 6, len(catch_header) - 1))
         else:
-            return {"error": "invalid_catch_binding", "instructions": instructions, "locals": locals, "next": index}
+            if starts_with(catch_header, "except ") and ends_with(catch_header, ":"):
+                catch_binding = trim(substring(catch_header, 7, len(catch_header) - 1))
+            else:
+                return {"error": "invalid_catch_binding", "instructions": instructions, "locals": locals, "next": index}
     let with_end = append(body["instructions"], {"op": "try_end"})
     let jump_index = len(with_end)
     let with_jump = append(with_end, {"op": "jump", "target": 0})

@@ -2712,8 +2712,11 @@ export fn seed_parse_stmt(lines, idx, indent):
         let try_handler = []
         if try_end < len(lines):
             let except_line = lines[try_end]
-            if except_line["indent"] == indent and starts_with(except_line["text"], "except"):
-                let except_rest = seed_lowering_strip(seed_lowering_rstrip_colons(substring(except_line["text"], 6, len(except_line["text"]))))
+            if except_line["indent"] == indent and (starts_with(except_line["text"], "except") or starts_with(except_line["text"], "catch")):
+                let clause_len = 6
+                if starts_with(except_line["text"], "catch"):
+                    clause_len = 5
+                let except_rest = seed_lowering_strip(seed_lowering_rstrip_colons(substring(except_line["text"], clause_len, len(except_line["text"]))))
                 if except_rest != "":
                     try_binding = except_rest
                 let handler_indent = lines[try_end + 1]["indent"]

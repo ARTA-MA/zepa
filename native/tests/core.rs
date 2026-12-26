@@ -6214,3 +6214,78 @@ fn logical_operators_short_circuit_unreachable_rhs() {
         "short circuit passed\n"
     );
 }
+
+#[test]
+fn test_json_envelope_captures_output_and_errors() {
+    let root = std::env::temp_dir().join(format!("zepa-test-json-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tests = root.join("tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(
+        tests.join("hello_test.zp"),
+        "say \"hello from test\"\nassert(1 == 1, \"one\")\n",
+    )
+    .unwrap();
+
+    // Passing say-printing test: stdout is exactly one JSON envelope,
+    // program output captured per case.
+    let output = Command::new(binary())
+        .args(["test", tests.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema"], "zepa.test");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["passed"], 1);
+    assert_eq!(value["failed"], 0);
+    assert_eq!(value["tests"][0]["output"], "hello from test\n");
+    assert_eq!(value["tests"][0]["error"], serde_json::Value::Null);
+
+    // Failing test: ok=false envelope, exit 1, output before failure kept.
+    std::fs::write(
+        tests.join("hello_test.zp"),
+        "say \"before fail\"\nassert(1 == 2, \"math\")\n",
+    )
+    .unwrap();
+    let output = Command::new(binary())
+        .args(["test", tests.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let value: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["failed"], 1);
+    assert_eq!(value["tests"][0]["output"], "before fail\n");
+    assert!(value["tests"][0]["error"].as_str().is_some());
+
+    // Missing directory: JSON error envelope, exit 1 (was silent).
+    let missing = root.join("nope");
+    let output = Command::new(binary())
+        .args(["test", missing.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let value: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["schema"], "zepa.test");
+    assert_eq!(value["diagnostics"][0]["code"], "ZEPA-IO-001");
+
+    // Usage error with --json: envelope, exit 2, either flag order.
+    for args in [
+        vec!["test", "--bogus", "--json"],
+        vec!["test", "--json", "--bogus"],
+    ] {
+        let output = Command::new(binary()).args(&args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let value: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        assert_eq!(value["diagnostics"][0]["code"], "ZEPA-USAGE-001");
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

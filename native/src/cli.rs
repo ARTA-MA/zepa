@@ -1,7 +1,8 @@
 use super::project::{
     add_resolved_package, clean_project, install_dependencies, manifest_path, migrate_lockfile,
     project_cache_root, publish_dry_run, remove_dependency, resolve_add_package,
-    update_dependencies, validate_project_locked, write_lockfile, TestOptions,
+    test_json_error_envelope, update_dependencies, validate_project_locked, write_lockfile,
+    TestOptions,
 };
 use super::*;
 use crate::database::{
@@ -23,7 +24,8 @@ Usage:
   zepa doctor [--json] [dir]             Check runtime and project environment
   zepa check [--json] [dir|file.zp]      Validate a Zepa project or source file
                                          (--json: JSON diagnostics, schema v1)
-  zepa test [dir]                        Run *_test.zp files
+  zepa test [dir] [--json] [--filter <name>] [--fail-fast]
+                                         Run *_test.zp files (--json: zepa.test schema v1 envelope)
   zepa lock [dir]                        Generate zepa.lock
   zepa lock-migrate [dir]                Upgrade a legacy registry lockfile to v2
   zepa add <name>[@<req>] [dir] [--yes] [--json] [--no-install] [--registry <url>]
@@ -124,11 +126,22 @@ fn run_test_command(args: &[String]) {
     let (dir, options) = match parse_test_args(args) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("Zepa test usage error: {error}");
+            // Usage errors exit 2; with --json anywhere in the args the
+            // zepa.test error envelope goes to stdout instead of stderr.
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    test_json_error_envelope("ZEPA-USAGE-001", "UsageError", &error)
+                );
+            } else {
+                eprintln!("Zepa test usage error: {error}");
+            }
             process::exit(EXIT_USAGE_ERROR);
         }
     };
     if let Err(error) = run_zepa_tests(&dir, &options) {
+        // --json failures already printed their envelope (report or
+        // error) inside run_zepa_tests; only the exit code remains.
         if !options.json {
             eprintln!("Zepa test error: {error}");
         }

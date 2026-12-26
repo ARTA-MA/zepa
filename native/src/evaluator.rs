@@ -275,6 +275,15 @@ pub(crate) fn operate(a: Value, op: Token, b: Value) -> Result<Value, String> {
         (Value::Number(x), Token::Greater, Value::Number(y)) => Ok(Value::Bool(x > y)),
         (Value::Number(x), Token::LessEq, Value::Number(y)) => Ok(Value::Bool(x <= y)),
         (Value::Number(x), Token::GreaterEq, Value::Number(y)) => Ok(Value::Bool(x >= y)),
+        // Text ordering is lexicographic (UTF-8 byte order, the
+        // same order `strcmp` gives the C backend and `sort`
+        // gives text lists). The static checker already typed
+        // `text < text` as bool; the runtime rejecting it was a
+        // parity bug.
+        (Value::Text(x), Token::Less, Value::Text(y)) => Ok(Value::Bool(x < y)),
+        (Value::Text(x), Token::Greater, Value::Text(y)) => Ok(Value::Bool(x > y)),
+        (Value::Text(x), Token::LessEq, Value::Text(y)) => Ok(Value::Bool(x <= y)),
+        (Value::Text(x), Token::GreaterEq, Value::Text(y)) => Ok(Value::Bool(x >= y)),
         _ => Err("invalid operation".into()),
     }
 }

@@ -646,6 +646,39 @@ fn source_prefix(
         .to_string()
 }
 
+/// Full identifier at the cursor, expanded in both directions.
+/// Hover/definition must not use `source_prefix`: a mid-word cursor
+/// would yield a truncated fragment matching no declaration.
+/// Completion keeps the prefix (it filters by what was typed so far).
+/// A cursor immediately after a word still resolves to that word.
+fn word_at_position(
+    source: &str,
+    line: usize,
+    character: usize,
+    encoding: PositionEncoding,
+) -> String {
+    let line_text = source.lines().nth(line).unwrap_or("");
+    let chars: Vec<char> = line_text.chars().collect();
+    let index = encoding.char_index_for_column(line_text, character);
+    let is_identifier = |value: char| value.is_ascii_alphanumeric() || value == '_';
+    let anchor = if chars.get(index).is_some_and(|value| is_identifier(*value)) {
+        index
+    } else if index > 0 && is_identifier(chars[index - 1]) {
+        index - 1
+    } else {
+        return String::new();
+    };
+    let mut start = anchor;
+    while start > 0 && is_identifier(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = anchor + 1;
+    while end < chars.len() && is_identifier(chars[end]) {
+        end += 1;
+    }
+    chars[start..end].iter().collect()
+}
+
 fn encoded_span_range(
     source: &str,
     span: &crate::lexer::SourceSpan,
@@ -1246,7 +1279,7 @@ fn hover_response(message: &Value, state: &LspState) -> Value {
     let character = message["params"]["position"]["character"]
         .as_u64()
         .unwrap_or(0) as usize;
-    let word = source_prefix(&source, line, character, state.position_encoding);
+    let word = word_at_position(&source, line, character, state.position_encoding);
     let program = crate::ast::parse_program(&source).ok();
     let description = program.as_ref().and_then(|program| {
         program
@@ -1315,7 +1348,7 @@ fn definition_response(message: &Value, state: &LspState) -> Value {
         .map(|document| document.text.clone())
         .unwrap_or_default();
     let position = &message["params"]["position"];
-    let word = source_prefix(
+    let word = word_at_position(
         &source,
         position["line"].as_u64().unwrap_or(0) as usize,
         position["character"].as_u64().unwrap_or(0) as usize,
@@ -2331,6 +2364,114 @@ mod tests {
         assert_eq!(
             response["result"]["contents"]["value"],
             "function `identity`<T> -> `T`"
+        );
+    }
+
+    #[test]
+    fn hover_and_definition_resolve_mid_word() {
+        let uri = "file:///mid-word.zp";
+        let _ = handle_message(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": "let greeting = \"hi\"\nsay greeting\n"}}
+        }));
+        // greeting spans columns 4..12 on line 1: start, middle, end.
+        for character in [4, 8, 11, 12] {
+            let hover = handle_message(&json!({
+                "jsonrpc": "2.0", "id": 201, "method": "textDocument/hover",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
+            }))
+            .unwrap();
+            assert!(
+                hover["result"]["contents"]["value"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("binding `greeting`"),
+                "hover at character {character}: {hover}"
+            );
+            let definition = handle_message(&json!({
+                "jsonrpc": "2.0", "id": 202, "method": "textDocument/definition",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
+            }))
+            .unwrap();
+            assert_eq!(
+                definition["result"][0]["uri"], uri,
+                "definition at {character}"
+            );
+            assert_eq!(definition["result"][0]["range"]["start"]["line"], 0);
+            assert_eq!(definition["result"][0]["range"]["start"]["character"], 4);
+        }
+        // Off-word positions stay null (space before greeting, `say`).
+        for character in [3] {
+            let hover = handle_message(&json!({
+                "jsonrpc": "2.0", "id": 203, "method": "textDocument/hover",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}
+            }))
+            .unwrap();
+            assert_eq!(hover["result"], Value::Null, "hover at {character}");
+        }
+    }
+
+    #[test]
+    fn hover_resolves_keyword_and_builtin_mid_word() {
+        let uri = "file:///mid-word-keyword.zp";
+        let _ = handle_message(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": "trait Greeter:\n    pass\nlet t = spawn(1)\n"}}
+        }));
+        let keyword = handle_message(&json!({
+            "jsonrpc": "2.0", "id": 204, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 2}}
+        }))
+        .unwrap();
+        assert!(keyword["result"]["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .contains("reusable behavior contract"));
+        // spawn spans columns 8..13 on line 2; probe mid-word.
+        let builtin = handle_message(&json!({
+            "jsonrpc": "2.0", "id": 205, "method": "textDocument/hover",
+            "params": {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 10}}
+        }))
+        .unwrap();
+        assert!(
+            builtin["result"]["contents"]["value"]
+                .as_str()
+                .unwrap_or("")
+                .contains("async builtin `spawn`"),
+            "{builtin}"
+        );
+    }
+
+    #[test]
+    fn word_at_position_respects_utf16_columns() {
+        // Emoji is 2 UTF-16 units: `say "😀" greeting` puts greeting at
+        // UTF-16 columns 9..17, char index 8..16.
+        let source = "let greeting = 1\nsay \"\u{1F600}\" greeting\n";
+        for character in [9, 13, 17] {
+            assert_eq!(
+                super::word_at_position(source, 1, character, super::PositionEncoding::Utf16),
+                "greeting",
+                "utf-16 character {character}"
+            );
+        }
+        // Same text under utf-8: emoji is 4 bytes, greeting at 11..19.
+        assert_eq!(
+            super::word_at_position(source, 1, 15, super::PositionEncoding::Utf8),
+            "greeting"
+        );
+        assert_eq!(
+            super::word_at_position(source, 1, 0, super::PositionEncoding::Utf16),
+            "say"
+        );
+        // Immediately after a word still resolves to it; on the quote
+        // after the following space there is no word.
+        assert_eq!(
+            super::word_at_position(source, 1, 3, super::PositionEncoding::Utf16),
+            "say"
+        );
+        assert_eq!(
+            super::word_at_position(source, 1, 4, super::PositionEncoding::Utf16),
+            ""
         );
     }
 

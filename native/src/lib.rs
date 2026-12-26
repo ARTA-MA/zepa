@@ -1366,8 +1366,30 @@ impl<'a> ExprParser<'a> {
     }
 }
 fn run(source: &str, base: &Path) -> Result<(), String> {
+    run_inner(source, base, None)
+}
+
+/// Like `run`, but captures `say` output instead of writing it to stdout,
+/// returning the output emitted before any error alongside the result.
+/// Used by `zepa test --json` so stdout stays exactly one JSON value.
+#[cfg(feature = "host")]
+pub(crate) fn run_captured(source: &str, base: &Path) -> (String, Result<(), String>) {
+    let sink = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let result = run_inner(source, base, Some(sink.clone()));
+    let output = sink.borrow().clone();
+    (output, result)
+}
+
+fn run_inner(
+    source: &str,
+    base: &Path,
+    sink: Option<std::rc::Rc<std::cell::RefCell<String>>>,
+) -> Result<(), String> {
     let mut context = ExecutionContext::new();
     context.reset_for_run();
+    if let Some(sink) = sink {
+        context.state_mut().set_output_sink(sink);
+    }
     let mut vars = HashMap::new();
     vars.insert("__zepa_module".into(), Value::Text("__main__".into()));
     let mut funcs = HashMap::new();
@@ -1987,6 +2009,349 @@ fn split_static_conditional(value: &str) -> Option<(&str, &str, &str)> {
     ))
 }
 
+/// Last top-level (depth 0, outside strings) occurrence of any of
+/// `operators` in `value`, as `(byte_index, operator)`. Word
+/// operators (`and`/`or`) need surrounding whitespace; `+`/`-` only
+/// count as binary when the previous non-space character can end an
+/// operand, so `-x`, `a - -b`, and `f(-1)` do not split on a unary
+/// minus. Longest operators win at a position (`<=` over `<`).
+fn find_top_level_operator<'a>(value: &str, operators: &[&'a str]) -> Option<(usize, &'a str)> {
+    let bytes = value.as_bytes();
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut found = None;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let ch = bytes[index] as char;
+        if let Some(q) = quote {
+            if ch == q && (index == 0 || bytes[index - 1] != b'\\') {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ if depth == 0 => {
+                for operator in operators {
+                    if !value[index..].starts_with(operator) {
+                        continue;
+                    }
+                    let word = operator.chars().all(|c| c.is_ascii_alphabetic());
+                    if word {
+                        let before_ok = index == 0
+                            || !(bytes[index - 1] as char).is_ascii_alphanumeric()
+                                && bytes[index - 1] != b'_';
+                        let after = index + operator.len();
+                        let after_ok = after >= bytes.len()
+                            || !(bytes[after] as char).is_ascii_alphanumeric()
+                                && bytes[after] != b'_';
+                        if !before_ok || !after_ok || index == 0 {
+                            continue;
+                        }
+                    }
+                    if *operator == "+" || *operator == "-" {
+                        let prev = value[..index].trim_end().chars().last();
+                        let binary = prev.is_some_and(|c| {
+                            c.is_ascii_alphanumeric()
+                                || matches!(c, '_' | ')' | ']' | '}' | '"' | '\'' | '?')
+                        });
+                        if !binary {
+                            continue;
+                        }
+                    }
+                    // Do not split `==`/`<=`/`>=`/`!=` on their
+                    // single-character prefixes at the same spot.
+                    if operator.len() == 1
+                        && matches!(*operator, "<" | ">")
+                        && value[index..].starts_with(&format!("{operator}="))
+                    {
+                        continue;
+                    }
+                    found = Some((index, *operator));
+                    index += operator.len().saturating_sub(1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    found
+}
+
+/// Result type of `left operator right` for known operand types,
+/// mirroring the runtime `operate`: `+` is number/text/list
+/// concatenation, ordering is number/text, `-`/`*`/`/`/`%` are
+/// number-only,
+/// `and`/`or` are bool-only, equality accepts any pair. `None`
+/// means the combination is invalid (or an operand is `any`, which
+/// the caller treats as unknowable rather than invalid).
+fn binary_result_type(operator: &str, left: &str, right: &str) -> Option<String> {
+    match operator {
+        "and" | "or" => (left == "bool" && right == "bool").then(|| "bool".to_string()),
+        "==" | "!=" => Some("bool".to_string()),
+        "<" | ">" | "<=" | ">=" => ((left == "number" && right == "number")
+            || (left == "text" && right == "text"))
+            .then(|| "bool".to_string()),
+        "+" => {
+            if left == "number" && right == "number" {
+                Some("number".to_string())
+            } else if left == "text" && right == "text" {
+                Some("text".to_string())
+            } else if left.starts_with("list<") && right.starts_with("list<") {
+                if left == right {
+                    Some(left.to_string())
+                } else {
+                    Some("list<any>".to_string())
+                }
+            } else {
+                None
+            }
+        }
+        "-" | "*" | "/" | "%" => {
+            (left == "number" && right == "number").then(|| "number".to_string())
+        }
+        _ => None,
+    }
+}
+
+const STATIC_OPERATOR_LEVELS: &[&[&str]] = &[
+    &["or"],
+    &["and"],
+    &["==", "!=", "<=", ">=", "<", ">"],
+    &["+", "-"],
+    &["*", "/", "%"],
+];
+
+/// First known operand-type mismatch inside an expression, as a
+/// diagnostic message (`operator '+' cannot be applied to number
+/// and text`). Recurses through nested calls, collections, index
+/// and member receivers, conditionals, and unary operators so a
+/// mismatch buried in an argument is still reported. Unknown/`any`
+/// operands never produce a diagnostic: only combinations the
+/// runtime would reject with `invalid operation` are flagged.
+fn static_operand_mismatch(
+    raw: &str,
+    vars: &HashMap<String, String>,
+    signatures: &HashMap<String, StaticSignature>,
+    depth: usize,
+) -> Option<String> {
+    if depth > 64 {
+        return None;
+    }
+    let value = raw.trim().trim_end_matches(':').trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some((condition, then_branch, else_branch)) = split_static_conditional(value) {
+        return static_operand_mismatch(condition, vars, signatures, depth + 1)
+            .or_else(|| static_operand_mismatch(then_branch, vars, signatures, depth + 1))
+            .or_else(|| static_operand_mismatch(else_branch, vars, signatures, depth + 1));
+    }
+    for operators in STATIC_OPERATOR_LEVELS {
+        if let Some((index, operator)) = find_top_level_operator(value, operators) {
+            let left = &value[..index];
+            let right = &value[index + operator.len()..];
+            if let Some(mismatch) = static_operand_mismatch(left, vars, signatures, depth + 1) {
+                return Some(mismatch);
+            }
+            if let Some(mismatch) = static_operand_mismatch(right, vars, signatures, depth + 1) {
+                return Some(mismatch);
+            }
+            let left_type = static_expr_type(left, vars, signatures)?;
+            let right_type = static_expr_type(right, vars, signatures)?;
+            if left_type == "any" || right_type == "any" {
+                return None;
+            }
+            // A bare identifier type may be a generic parameter
+            // (`T + T` can be valid at instantiation) or a class;
+            // only flag combinations of types whose runtime
+            // behaviour is fully known.
+            if !is_known_operand_type(&left_type) || !is_known_operand_type(&right_type) {
+                return None;
+            }
+            if binary_result_type(operator, &left_type, &right_type).is_none() {
+                return Some(format!(
+                    "operator '{operator}' cannot be applied to {left_type} and {right_type}"
+                ));
+            }
+            return None;
+        }
+    }
+    if let Some(rest) = value.strip_prefix('-') {
+        let rest = rest.trim();
+        if !rest.is_empty() && !rest.starts_with('-') {
+            if let Some(mismatch) = static_operand_mismatch(rest, vars, signatures, depth + 1) {
+                return Some(mismatch);
+            }
+            if let Some(kind) = static_expr_type(rest, vars, signatures) {
+                if kind != "number" && kind != "any" {
+                    return Some(format!("operator '-' cannot be applied to {kind}"));
+                }
+            }
+            return None;
+        }
+    }
+    if let Some(rest) = value.strip_prefix("not ") {
+        if let Some(mismatch) = static_operand_mismatch(rest, vars, signatures, depth + 1) {
+            return Some(mismatch);
+        }
+        if let Some(kind) = static_expr_type(rest, vars, signatures) {
+            if kind != "bool" && kind != "any" && is_known_operand_type(&kind) {
+                return Some(format!("operator 'not' cannot be applied to {kind}"));
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix("await ") {
+        return static_operand_mismatch(rest, vars, signatures, depth + 1);
+    }
+    if let Some(inner) = value.strip_suffix('?') {
+        return static_operand_mismatch(inner, vars, signatures, depth + 1);
+    }
+    // Primary forms: recurse into sub-expressions.
+    if value.len() >= 2
+        && value.starts_with('(')
+        && value.ends_with(')')
+        && matching_paren(value, 0) == Some(value.len() - 1)
+    {
+        return static_operand_mismatch(&value[1..value.len() - 1], vars, signatures, depth + 1);
+    }
+    if value.len() >= 2
+        && ((value.starts_with('[') && value.ends_with(']'))
+            || (value.starts_with('{') && value.ends_with('}')))
+        && matching_delimiter(value, 0) == Some(value.len() - 1)
+    {
+        for item in split_static_args(&value[1..value.len() - 1]) {
+            let item = item.trim();
+            // Map entries: check key and value separately.
+            let parts: Vec<&str> = if value.starts_with('{') {
+                match item.split_once(':') {
+                    Some((key, entry_value)) => vec![key, entry_value],
+                    None => vec![item],
+                }
+            } else {
+                vec![item]
+            };
+            for part in parts {
+                if let Some(mismatch) = static_operand_mismatch(part, vars, signatures, depth + 1) {
+                    return Some(mismatch);
+                }
+            }
+        }
+        return None;
+    }
+    if let Some(open) = value.find('(') {
+        if let Some(close) = matching_paren(value, open) {
+            if close == value.len() - 1 {
+                let callee = value[..open].trim();
+                if let Some((receiver, _)) = callee.rsplit_once('.') {
+                    if let Some(mismatch) =
+                        static_operand_mismatch(receiver, vars, signatures, depth + 1)
+                    {
+                        return Some(mismatch);
+                    }
+                }
+                for arg in split_static_args(&value[open + 1..close]) {
+                    let arg = split_named_static_arg(&arg)
+                        .map(|(_, named_value)| named_value.to_string())
+                        .unwrap_or(arg);
+                    if let Some(mismatch) =
+                        static_operand_mismatch(&arg, vars, signatures, depth + 1)
+                    {
+                        return Some(mismatch);
+                    }
+                }
+                return None;
+            }
+        }
+    }
+    if value.ends_with(']') {
+        if let Some(open) = matching_open_bracket(value) {
+            return static_operand_mismatch(&value[..open], vars, signatures, depth + 1).or_else(
+                || {
+                    static_operand_mismatch(
+                        &value[open + 1..value.len() - 1],
+                        vars,
+                        signatures,
+                        depth + 1,
+                    )
+                },
+            );
+        }
+    }
+    if let Some((receiver, member)) = value.rsplit_once('.') {
+        if !receiver.is_empty()
+            && !member.is_empty()
+            && member
+                .chars()
+                .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+        {
+            return static_operand_mismatch(receiver, vars, signatures, depth + 1);
+        }
+    }
+    None
+}
+
+/// Byte index of the delimiter matching the one at `open`
+/// (`(`/`[`/`{`), respecting strings and nesting of all kinds.
+fn matching_delimiter(value: &str, open: usize) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut stack: Vec<u8> = Vec::new();
+    let mut quote = None;
+    let mut index = open;
+    while index < bytes.len() {
+        let ch = bytes[index];
+        if let Some(q) = quote {
+            if ch == q && bytes[index - 1] != b'\\' {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            b'"' | b'\'' => quote = Some(ch),
+            b'(' | b'[' | b'{' => stack.push(ch),
+            b')' | b']' | b'}' => {
+                let expected = match ch {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                if stack.pop() != Some(expected) {
+                    return None;
+                }
+                if stack.is_empty() {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Byte index of the `[` whose match is the final `]` of `value`.
+fn matching_open_bracket(value: &str) -> Option<usize> {
+    (0..value.len())
+        .filter(|index| value.as_bytes()[*index] == b'[')
+        .find(|index| matching_delimiter(value, *index) == Some(value.len() - 1))
+}
+
+/// Types whose operator behaviour is fully known statically.
+/// Bare identifiers (generic parameters, classes) are excluded so
+/// `T + T` is never flagged.
+fn is_known_operand_type(kind: &str) -> bool {
+    matches!(kind, "number" | "text" | "bool" | "none" | "any")
+        || ["list<", "map<", "option<", "result<", "future<"]
+            .iter()
+            .any(|prefix| kind.starts_with(prefix))
+}
+
 fn static_expr_type(
     raw: &str,
     vars: &HashMap<String, String>,
@@ -2047,7 +2412,11 @@ fn static_expr_type(
             }
         }
     }
-    if value.len() >= 2 && value.starts_with('[') && value.ends_with(']') {
+    if value.len() >= 2
+        && value.starts_with('[')
+        && value.ends_with(']')
+        && matching_delimiter(value, 0) == Some(value.len() - 1)
+    {
         let inner = &value[1..value.len() - 1];
         let mut item_type: Option<String> = None;
         for item in split_static_args(inner) {
@@ -2065,7 +2434,11 @@ fn static_expr_type(
         }
         return Some(generic_type("list", item_type.as_deref().unwrap_or("any")));
     }
-    if value.len() >= 2 && value.starts_with('{') && value.ends_with('}') {
+    if value.len() >= 2
+        && value.starts_with('{')
+        && value.ends_with('}')
+        && matching_delimiter(value, 0) == Some(value.len() - 1)
+    {
         let inner = &value[1..value.len() - 1];
         // Mirror list literals: every entry counts. Taking only
         // the first entry typed `{"a": 1, "b": "x"}` as
@@ -2169,13 +2542,31 @@ fn static_expr_type(
             return Some("bool".into());
         }
     }
+    // Top-level arithmetic before the literal shortcut below:
+    // `[1] + [2]` starts with `[`, so the literal check would
+    // type the whole concatenation as bare `list` and lose the
+    // element type. Additive binds looser than multiplicative.
+    for operators in [&["+", "-"][..], &["*", "/", "%"][..]] {
+        if let Some((index, operator)) = find_top_level_operator(value, operators) {
+            let left = static_expr_type(&value[..index], vars, signatures)?;
+            let right = static_expr_type(&value[index + operator.len()..], vars, signatures)?;
+            if left == "any" || right == "any" {
+                return Some("any".into());
+            }
+            return binary_result_type(operator, &left, &right);
+        }
+    }
     if let Some(kind) = static_literal_type(value) {
         return Some(kind.to_string());
     }
     if let Some(kind) = vars.get(value) {
         return Some(kind.clone());
     }
-    if value.len() >= 2 && value.starts_with('(') && value.ends_with(')') {
+    if value.len() >= 2
+        && value.starts_with('(')
+        && value.ends_with(')')
+        && matching_paren(value, 0) == Some(value.len() - 1)
+    {
         return static_expr_type(&value[1..value.len() - 1], vars, signatures);
     }
     if let Some(open) = value.find('(') {
@@ -2290,6 +2681,20 @@ fn static_expr_type(
                 if ch == '+' && left.as_deref() == Some("text") && right.as_deref() == Some("text")
                 {
                     return Some("text".into());
+                }
+                if ch == '+' {
+                    if let (Some(left), Some(right)) = (&left, &right) {
+                        if left.starts_with("list<") && right.starts_with("list<") {
+                            // `[1] + [2]` is `list<number>`; mixed
+                            // element types widen to `list<any>`,
+                            // mirroring list-literal inference.
+                            return Some(if left == right {
+                                left.clone()
+                            } else {
+                                "list<any>".into()
+                            });
+                        }
+                    }
                 }
                 if left.as_deref() == Some("number") && right.as_deref() == Some("number") {
                     return Some("number".into());
@@ -2821,6 +3226,85 @@ fn inside_string_literal(line: &str, index: usize) -> bool {
     in_string
 }
 
+/// The expression a statement line evaluates, for operand
+/// diagnostics: let/assignment right-hand sides, conditions,
+/// `return`/`say`/`raise` values, `for` iterables, and bare
+/// expression/call statements. Headers and declarations that do
+/// not evaluate an expression on this line return `None`.
+fn line_operand_expression(trimmed: &str) -> Option<&str> {
+    for keyword in ["if ", "elif ", "while "] {
+        if let Some(condition) = trimmed.strip_prefix(keyword) {
+            return Some(condition.trim().trim_end_matches(':').trim());
+        }
+    }
+    for keyword in ["return ", "say ", "raise ", "yield "] {
+        if let Some(value) = trimmed.strip_prefix(keyword) {
+            return Some(value.trim());
+        }
+    }
+    if trimmed == "return" || trimmed == "else:" || trimmed == "try:" {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("for ") {
+        let (_, iterable) = rest.split_once(" in ")?;
+        return Some(iterable.trim().trim_end_matches(':').trim());
+    }
+    if let Some(rest) = trimmed.strip_prefix("let ") {
+        let (_, right) = rest.split_once('=')?;
+        return (!right.starts_with('=')).then(|| right.trim());
+    }
+    for keyword in [
+        "import ",
+        "export ",
+        "class ",
+        "fn ",
+        "async fn ",
+        "catch ",
+        "break",
+        "continue",
+        "pass",
+    ] {
+        if trimmed.starts_with(keyword) {
+            return None;
+        }
+    }
+    // Assignment (`x = expr`, `a.b = expr`, `xs[0] = expr`): the
+    // first top-level single `=` outside strings/brackets. A `:`
+    // or `(` on the left means an annotation or a call, not an
+    // assignment target.
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let ch = bytes[index] as char;
+        if let Some(q) = quote {
+            if ch == q && (index == 0 || bytes[index - 1] != b'\\') {
+                quote = None;
+            }
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                '=' if depth == 0
+                    && (index == 0 || !matches!(bytes[index - 1], b'=' | b'<' | b'>' | b'!'))
+                    && bytes.get(index + 1) != Some(&b'=') =>
+                {
+                    let left = trimmed[..index].trim();
+                    if left.contains(':') || left.contains('(') {
+                        return None;
+                    }
+                    return Some(trimmed[index + 1..].trim());
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    Some(trimmed)
+}
+
 fn validate_function_calls(
     source: &str,
     file: &Path,
@@ -2896,6 +3380,27 @@ fn validate_function_calls(
                 branch_scopes.push((indent, previous));
             }
             continue;
+        }
+        // Operand diagnostics: flag only combinations the runtime
+        // would reject with `invalid operation`, using the types
+        // in scope on this line (before this line's own `let` or
+        // branch narrowing is applied).
+        let operand_expression = if !class_stack.is_empty() {
+            static_field_declaration(trimmed).and_then(|(_, _, initializer)| initializer)
+        } else {
+            None
+        };
+        let operand_expression = operand_expression
+            .as_deref()
+            .or_else(|| line_operand_expression(trimmed));
+        if let Some(expression) = operand_expression {
+            if let Some(mismatch) = static_operand_mismatch(expression, &vars, &signatures, 0) {
+                return Err(format!(
+                    "TypeError at {}:{}:1: {mismatch}",
+                    file.display(),
+                    line_index + 1
+                ));
+            }
         }
         if let Some(condition) = trimmed
             .strip_prefix("if ")
@@ -3441,6 +3946,90 @@ mod zepa_error_tests {
         let source = "class User:\n    fn greet(self):\n        return \"hi\"\nlet user = new(\"User\")\nsay user.greet()\n";
         validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
             .expect("receiver supplies self implicitly");
+    }
+
+    #[test]
+    fn text_ordering_compares_lexicographically_at_runtime() {
+        // The C backend already compared text with `strcmp` and
+        // the static checker typed `text < text` as bool, but the
+        // Rust runtime rejected it with `invalid operation`.
+        let output = run_source(
+            "say \"apple\" < \"banana\"\nsay \"banana\" > \"apple\"\nsay \"same\" <= \"same\"\nsay \"same\" >= \"same\"\nsay \"Z\" < \"a\"\nlet word = \"mango\"\nif word > \"apple\" and word < \"zebra\":\n    say \"in range\"\n",
+        )
+        .expect("text ordering must evaluate");
+        assert_eq!(output, "true\ntrue\ntrue\ntrue\ntrue\nin range\n");
+        // Mixed ordering still fails at runtime.
+        assert!(run_source("say \"a\" < 1\n").is_err());
+    }
+
+    #[test]
+    fn operand_diagnostics_flag_invalid_combinations() {
+        for (source, expected) in [
+            (
+                "let value = 1 + \"a\"\n",
+                "operator '+' cannot be applied to number and text",
+            ),
+            (
+                "let value = \"a\" - \"b\"\n",
+                "operator '-' cannot be applied to text and text",
+            ),
+            (
+                "let value = true and 1\n",
+                "operator 'and' cannot be applied to bool and number",
+            ),
+            ("say not 1\n", "operator 'not' cannot be applied to number"),
+            (
+                "let value = -\"a\"\n",
+                "operator '-' cannot be applied to text",
+            ),
+            (
+                "let value = [1] + 2\n",
+                "operator '+' cannot be applied to list<number> and number",
+            ),
+            (
+                "fn show(value):\n    return value\nsay show(1 + \"a\")\n",
+                "operator '+' cannot be applied to number and text",
+            ),
+            (
+                "if 1 < \"a\":\n    say \"x\"\n",
+                "operator '<' cannot be applied to number and text",
+            ),
+            (
+                "fn bad() -> number:\n    return \"a\" * 2\n",
+                "operator '*' cannot be applied to text and number",
+            ),
+            (
+                "let count: number = 1\nsay count + \"a\"\n",
+                "operator '+' cannot be applied to number and text",
+            ),
+        ] {
+            let error = validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
+                .expect_err("invalid operand combination must be diagnosed");
+            assert!(error.contains(expected), "{source:?}: {error}");
+            assert!(error.starts_with("TypeError at main.zp:"), "{error}");
+        }
+    }
+
+    #[test]
+    fn operand_diagnostics_accept_valid_and_unknown_operands() {
+        // Text ordering, list concatenation, unary forms, equality
+        // of unlike types, and unknown/generic operands are never
+        // flagged: only combinations the runtime rejects.
+        let source = "let less = \"apple\" < \"banana\"\nlet xs: list<number> = [1] + [2]\nlet mixed = [1] + [\"a\"]\nlet negated = not true\nlet below = -5\nlet spread = 3 - -2\nlet equal = 1 == \"a\"\nfn add<T>(left: T, right: T):\n    return left + right\nfn combine(left, right):\n    return left + right\nsay xs\n";
+        validate_function_calls(source, Path::new("main.zp"), &HashMap::new())
+            .expect("valid and unknown operands must not be flagged");
+        // List concatenation carries its element type, so a wrong
+        // annotation is caught instead of silently skipped.
+        let error = validate_function_calls(
+            "let words: list<text> = [1] + [2]\n",
+            Path::new("main.zp"),
+            &HashMap::new(),
+        )
+        .expect_err("list<number> concatenation must not pass as list<text>");
+        assert!(
+            error.contains("expects list<text>, got list<number>"),
+            "{error}"
+        );
     }
 
     #[test]
