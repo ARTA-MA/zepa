@@ -178,3 +178,6 @@ B4 certification closes the bootstrap acceptance contract; it does not make Zepa
 - **Boundary:** certification covers the B4 acceptance contract, not production Zepa-only ownership. The shipped CLI is still the Rust reference (`self_hosted=false`); v2.12.0 is tagged at `b7cca68`.
 
 - Mega-5 (local, base 804e6fa): next-18 typed-IR/keys sort, seed VM try runtime parity, publish capability scan, 3 runnable examples (rest-api-sqlite-jwt, cli-notes, safe-agent-tools). v2.13.0 released, registry 10 live. self_hosted=false.
+
+
+- Mega-7 (master 369e736, 2026-12-26): parser diagnostics + next-19 registry/cache/examples/diagnostics/selfhost, parser patch then mega-7 patch in one combined commit. Claimed Rust tests 426 (412 verified in CI #1287 Rust job); full-evidence CI dispatched on final head to verify — 426 not CI-verified until that Rust job reports it. self_hosted=false.
