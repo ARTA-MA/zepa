@@ -176,3 +176,5 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်�
 - Mega-7 (master 369e736, 2026-12-26): parser diagnostics + next-19 registry/cache/examples/diagnostics/selfhost, parser patch then mega-7 patch in one combined commit. Claimed Rust tests 426 (412 verified in CI #1287 Rust job); full-evidence CI dispatched on final head to verify — 426 not CI-verified until that Rust job reports it. self_hosted=false.
 
 - B4+mega-8 (master `953d193`, 2026-12-27, one combined commit): seed `try` lowering fix — root cause `compile.py` တွင် seed lowering အတွက် `try` handling မရှိခဲ့ခြင်း (`seed_lowering`/`native_independent`); mega-8 operand text, `test --json`, LSP hover. Claimed Rust tests 434 — full-evidence CI report မရမချင်း CI-verified မဟုတ်ပါ; 434 count / B4 proof ကို ထို run green မဖြစ်မချင်း မဆိုပါ။ `self_hosted=false`။
+
+- CI fix (2026-12-27): `native/src/lsp.rs` clippy loop နှင့် `native/src/lib.rs` parser fuzz chain/BOM ပြင်ဆင်ချက်များ ပါဝင်သည်; landing head အတွက် full-evidence CI စစ်ဆေးမှု ကျန်ရှက်သေးသည် (434-test claim လည်း CI pending)၊ Tree ထဲတွင် `seed_vm` file မရှက်ပါ; clippy ပြသ်နာမှာ `lsp.rs` တွင်ဖြစ်သည်၊

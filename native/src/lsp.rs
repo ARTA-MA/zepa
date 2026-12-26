@@ -2401,7 +2401,8 @@ mod tests {
             assert_eq!(definition["result"][0]["range"]["start"]["character"], 4);
         }
         // Off-word positions stay null (space before greeting, `say`).
-        for character in [3] {
+        {
+            let character = 3;
             let hover = handle_message(&json!({
                 "jsonrpc": "2.0", "id": 203, "method": "textDocument/hover",
                 "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": character}}

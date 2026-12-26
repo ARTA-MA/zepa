@@ -2036,7 +2036,7 @@ fn find_top_level_operator<'a>(value: &str, operators: &[&'a str]) -> Option<(us
             ')' | ']' | '}' => depth -= 1,
             _ if depth == 0 => {
                 for operator in operators {
-                    if !value[index..].starts_with(operator) {
+                    if !value.is_char_boundary(index) || !value[index..].starts_with(operator) {
                         continue;
                     }
                     let word = operator.chars().all(|c| c.is_ascii_alphabetic());
@@ -2053,7 +2053,16 @@ fn find_top_level_operator<'a>(value: &str, operators: &[&'a str]) -> Option<(us
                         }
                     }
                     if *operator == "+" || *operator == "-" {
-                        let prev = value[..index].trim_end().chars().last();
+                        // Backward byte scan only: trim_end().chars().last()
+                        // walks the whole prefix per operator, making a
+                        // flat 2000-term chain O(n^2) per recursion level
+                        // (parser fuzz timeout). Non-ASCII prev byte is
+                        // never an operand-ending ASCII char.
+                        let prev = value[..index]
+                            .bytes()
+                            .rev()
+                            .find(|byte| !byte.is_ascii_whitespace())
+                            .map(char::from);
                         let binary = prev.is_some_and(|c| {
                             c.is_ascii_alphanumeric()
                                 || matches!(c, '_' | ')' | ']' | '}' | '"' | '\'' | '?')
@@ -2139,7 +2148,9 @@ fn static_operand_mismatch(
     signatures: &HashMap<String, StaticSignature>,
     depth: usize,
 ) -> Option<String> {
-    if depth > 64 {
+    if depth > 64 || raw.len() > 4096 {
+        // Very long flat expressions are diagnosed by the parser
+        // chain cap; static operand scan is superlinear on them.
         return None;
     }
     let value = raw.trim().trim_end_matches(':').trim();
@@ -2357,9 +2368,24 @@ fn static_expr_type(
     vars: &HashMap<String, String>,
     signatures: &HashMap<String, StaticSignature>,
 ) -> Option<String> {
+    static_expr_type_depth(raw, vars, signatures, 0)
+}
+
+fn static_expr_type_depth(
+    raw: &str,
+    vars: &HashMap<String, String>,
+    signatures: &HashMap<String, StaticSignature>,
+    expr_depth: usize,
+) -> Option<String> {
+    // Flat chains (1 + 1 + ... x2000) recurse once per term when
+    // split at the last operator; cap like static_operand_mismatch
+    // so check stays prompt and stack-safe (parser fuzz gate).
+    if expr_depth > 64 || raw.len() > 4096 {
+        return None;
+    }
     let value = raw.trim();
     if let Some(inner) = value.strip_suffix('?') {
-        let result_type = static_expr_type(inner.trim(), vars, signatures)?;
+        let result_type = static_expr_type_depth(inner.trim(), vars, signatures, expr_depth + 1)?;
         return ["result<", "option<"].iter().find_map(|prefix| {
             // `result<T, E>?` unwraps to the ok payload `T`, not the
             // whole `T, E` argument list.
@@ -2371,19 +2397,22 @@ fn static_expr_type(
         });
     }
     if let Some((condition, then_branch, else_branch)) = split_static_conditional(value) {
-        if static_expr_type(condition, vars, signatures).as_deref() != Some("bool") {
+        if static_expr_type_depth(condition, vars, signatures, expr_depth + 1).as_deref()
+            != Some("bool")
+        {
             return None;
         }
-        let then_type = static_expr_type(then_branch, vars, signatures)?;
-        let else_type = static_expr_type(else_branch, vars, signatures)?;
+        let then_type = static_expr_type_depth(then_branch, vars, signatures, expr_depth + 1)?;
+        let else_type = static_expr_type_depth(else_branch, vars, signatures, expr_depth + 1)?;
         return (then_type == else_type).then_some(then_type);
     }
     if let Some(open) = value.rfind('[') {
         if open > 0 && value.ends_with(']') {
             let base = value[..open].trim();
             let index = value[open + 1..value.len() - 1].trim();
-            if let Some(base_type) = static_expr_type(base, vars, signatures) {
-                let index_type = static_expr_type(index, vars, signatures);
+            if let Some(base_type) = static_expr_type_depth(base, vars, signatures, expr_depth + 1)
+            {
+                let index_type = static_expr_type_depth(index, vars, signatures, expr_depth + 1);
                 if base_type.starts_with("list<") {
                     if index_type.as_deref() != Some("number") {
                         return None;
@@ -2420,7 +2449,7 @@ fn static_expr_type(
         let inner = &value[1..value.len() - 1];
         let mut item_type: Option<String> = None;
         for item in split_static_args(inner) {
-            let Some(kind) = static_expr_type(&item, vars, signatures) else {
+            let Some(kind) = static_expr_type_depth(&item, vars, signatures, expr_depth + 1) else {
                 continue;
             };
             if let Some(current) = &item_type {
@@ -2447,7 +2476,9 @@ fn static_expr_type(
         let mut value_type: Option<String> = None;
         for entry in split_static_args(inner) {
             if let Some((_, raw_value)) = entry.split_once(':') {
-                let Some(kind) = static_expr_type(raw_value, vars, signatures) else {
+                let Some(kind) =
+                    static_expr_type_depth(raw_value, vars, signatures, expr_depth + 1)
+                else {
                     continue;
                 };
                 if let Some(current) = &value_type {
@@ -2466,16 +2497,18 @@ fn static_expr_type(
         ));
     }
     if let Some(rest) = value.strip_prefix("not ") {
-        return (static_expr_type(rest, vars, signatures).as_deref() == Some("bool"))
-            .then(|| "bool".to_string());
+        return (static_expr_type_depth(rest, vars, signatures, expr_depth + 1).as_deref()
+            == Some("bool"))
+        .then(|| "bool".to_string());
     }
     if let Some(rest) = value.strip_prefix('-') {
         // Unary minus only: `-1`, `-x`. A binary `a - b` does not
         // start with `-`, and `--` is not a Zepa operator.
         let rest = rest.trim();
         if !rest.is_empty() && !rest.starts_with('-') {
-            return (static_expr_type(rest, vars, signatures).as_deref() == Some("number"))
-                .then(|| "number".to_string());
+            return (static_expr_type_depth(rest, vars, signatures, expr_depth + 1).as_deref()
+                == Some("number"))
+            .then(|| "number".to_string());
         }
     }
     // Top-level comparison of two known, comparable types is
@@ -2506,12 +2539,18 @@ fn static_expr_type(
                 ')' | ']' | '}' => depth -= 1,
                 _ if depth == 0 => {
                     for operator in ["==", "!=", "<=", ">=", "<", ">"] {
-                        if value[index..].starts_with(operator) {
-                            let left = static_expr_type(&value[..index], vars, signatures);
-                            let right = static_expr_type(
+                        if value.is_char_boundary(index) && value[index..].starts_with(operator) {
+                            let left = static_expr_type_depth(
+                                &value[..index],
+                                vars,
+                                signatures,
+                                expr_depth + 1,
+                            );
+                            let right = static_expr_type_depth(
                                 &value[index + operator.len()..],
                                 vars,
                                 signatures,
+                                expr_depth + 1,
                             );
                             if let (Some(left), Some(right)) = (left, right) {
                                 let comparable = left == right
@@ -2535,9 +2574,10 @@ fn static_expr_type(
     for operator in ["and", "or"] {
         let terms = split_boolean_terms(value, operator);
         if terms.len() > 1
-            && terms
-                .iter()
-                .all(|term| static_expr_type(term, vars, signatures).as_deref() == Some("bool"))
+            && terms.iter().all(|term| {
+                static_expr_type_depth(term, vars, signatures, expr_depth + 1).as_deref()
+                    == Some("bool")
+            })
         {
             return Some("bool".into());
         }
@@ -2548,8 +2588,13 @@ fn static_expr_type(
     // element type. Additive binds looser than multiplicative.
     for operators in [&["+", "-"][..], &["*", "/", "%"][..]] {
         if let Some((index, operator)) = find_top_level_operator(value, operators) {
-            let left = static_expr_type(&value[..index], vars, signatures)?;
-            let right = static_expr_type(&value[index + operator.len()..], vars, signatures)?;
+            let left = static_expr_type_depth(&value[..index], vars, signatures, expr_depth + 1)?;
+            let right = static_expr_type_depth(
+                &value[index + operator.len()..],
+                vars,
+                signatures,
+                expr_depth + 1,
+            )?;
             if left == "any" || right == "any" {
                 return Some("any".into());
             }
@@ -2567,7 +2612,12 @@ fn static_expr_type(
         && value.ends_with(')')
         && matching_paren(value, 0) == Some(value.len() - 1)
     {
-        return static_expr_type(&value[1..value.len() - 1], vars, signatures);
+        return static_expr_type_depth(
+            &value[1..value.len() - 1],
+            vars,
+            signatures,
+            expr_depth + 1,
+        );
     }
     if let Some(open) = value.find('(') {
         if value.ends_with(')') {
@@ -2577,14 +2627,14 @@ fn static_expr_type(
             if name == "ok" || name == "err" {
                 let payload = args
                     .first()
-                    .and_then(|arg| static_expr_type(arg, vars, signatures))
+                    .and_then(|arg| static_expr_type_depth(arg, vars, signatures, expr_depth + 1))
                     .unwrap_or_else(|| "any".into());
                 return Some(generic_type("result", &payload));
             }
             if name == "some" {
                 let payload = args
                     .first()
-                    .and_then(|arg| static_expr_type(arg, vars, signatures))
+                    .and_then(|arg| static_expr_type_depth(arg, vars, signatures, expr_depth + 1))
                     .unwrap_or_else(|| "any".into());
                 return Some(generic_type("option", &payload));
             }
@@ -2612,7 +2662,7 @@ fn static_expr_type(
                 // else the unambiguous name-only signature. Generic
                 // methods substitute from argument types, skipping
                 // the implicit `self`.
-                let signature = static_expr_type(receiver, vars, signatures)
+                let signature = static_expr_type_depth(receiver, vars, signatures, expr_depth + 1)
                     .and_then(|class| qualified_static_signature(signatures, &class, method))
                     .or_else(|| signatures.get(method))?;
                 return static_call_return_type(signature, &args, true, vars, signatures);
@@ -2637,7 +2687,9 @@ fn static_expr_type(
                 ch == '_' || ch.is_ascii_alphanumeric() && (index > 0 || ch.is_ascii_alphabetic())
             });
         if plain_receiver && plain_field {
-            if let Some(receiver_type) = static_expr_type(receiver, vars, signatures) {
+            if let Some(receiver_type) =
+                static_expr_type_depth(receiver, vars, signatures, expr_depth + 1)
+            {
                 if let Some(signature) = qualified_static_signature(
                     signatures,
                     &receiver_type,
@@ -2676,8 +2728,14 @@ fn static_expr_type(
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
             '+' | '-' | '*' | '/' | '%' if depth == 0 => {
-                let left = static_expr_type(&value[..index], vars, signatures);
-                let right = static_expr_type(&value[index + ch.len_utf8()..], vars, signatures);
+                let left =
+                    static_expr_type_depth(&value[..index], vars, signatures, expr_depth + 1);
+                let right = static_expr_type_depth(
+                    &value[index + ch.len_utf8()..],
+                    vars,
+                    signatures,
+                    expr_depth + 1,
+                );
                 if ch == '+' && left.as_deref() == Some("text") && right.as_deref() == Some("text")
                 {
                     return Some("text".into());
@@ -3056,7 +3114,8 @@ fn split_boolean_terms(condition: &str, operator: &str) -> Vec<String> {
             ')' => depth -= 1,
             _ => {}
         }
-        if depth == 0 && condition[index..].starts_with(&token) {
+        if depth == 0 && condition.is_char_boundary(index) && condition[index..].starts_with(&token)
+        {
             terms.push(condition[start..index].trim().to_string());
             index += token.len();
             start = index;
