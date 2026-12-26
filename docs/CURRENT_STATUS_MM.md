@@ -171,3 +171,6 @@ B4 certification သည် bootstrap acceptance contract ကို ပိတ်�
 - **Boundary:** certification သည် B4 acceptance contract ကိုသာဆိုလိုပြီး production Zepa-only ownership မဟုတ်ပါ။ Shipped CLI သည် Rust reference ဆက်ဖြစ်သည် (`self_hosted=false`); v2.12.0 tag သည် `b7cca68` ဖြစ်သည်။
 
 - Mega-5 (local, base 804e6fa): next-18 typed-IR/keys sort, seed VM try parity, publish scan, examples ၃ ခု။ v2.13.0 released, registry 10 live. self_hosted=false။
+
+
+- Mega-7 (master 369e736, 2026-12-26): parser diagnostics + next-19 registry/cache/examples/diagnostics/selfhost, parser patch then mega-7 patch in one combined commit. Claimed Rust tests 426 (412 verified in CI #1287 Rust job); full-evidence CI dispatched on final head to verify — 426 not CI-verified until that Rust job reports it. self_hosted=false.
