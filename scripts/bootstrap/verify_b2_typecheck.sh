@@ -600,10 +600,8 @@ printf 'A3 deferred syntax probe passed: explicit generic call statically accept
 set +e
 run_zepa run "$root/generic_explicit_call_deferred/main.zp" >/tmp/zepa-a3-explicit-call-runtime-output 2>/tmp/zepa-a3-explicit-call-runtime-error
 explicit_call_runtime_status=$?
-set -e
-[[ "$explicit_call_runtime_status" -ne 0 ]] || { printf 'explicit generic call deferred fixture unexpectedly ran successfully\n' >&2; exit 1; }
-grep -F "undefined variable: number" /tmp/zepa-a3-explicit-call-runtime-error >/dev/null || { printf 'explicit generic call runtime diagnostic changed unexpectedly\n' >&2; cat /tmp/zepa-a3-explicit-call-runtime-error >&2; exit 1; }
-printf 'A3 deferred syntax probe passed: explicit generic call runtime rejection preserved\n'
+[[ "$explicit_call_runtime_status" -eq 0 ]] || { printf 'explicit generic call fixture failed to run after mega-11\n' >&2; cat /tmp/zepa-a3-explicit-call-runtime-error >&2; exit 1; }
+printf 'A3 generic syntax probe passed: explicit generic call runtime accepted after mega-11\n'
 set +e
 generic_class_deferred=$(run_check generic_class_deferred 2>/tmp/zepa-a3-generic-class-error)
 generic_class_status=$?
