@@ -3939,7 +3939,7 @@ export fn legacy_statement(node, lines):
 
     if kind == "try_catch":
 
-        return {"body": {"statements": legacy_statements(node["body"]["statements"], 0, [], lines)}, "catch_body": {"statements": legacy_statements(node["catch_body"]["statements"], 0, [], lines)}, "kind": kind, "span": statement_span}
+        return {"binding": node["catch_binding"], "body": {"statements": legacy_statements(node["body"]["statements"], 0, [], lines)}, "catch_binding": node["catch_binding"], "catch_body": {"statements": legacy_statements(node["catch_body"]["statements"], 0, [], lines)}, "kind": kind, "span": statement_span}
 
     if kind == "for":
 
