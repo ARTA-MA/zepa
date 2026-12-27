@@ -3959,11 +3959,11 @@ export fn legacy_statement(node, lines):
 
     if kind == "say":
 
-        return {"kind": kind, "span": statement_span, "value": legacy_expression(node["value"])}
+        return {"kind": kind, "payload": legacy_expression(node["value"]), "span": statement_span, "value": legacy_expression(node["value"])}
 
     if kind == "raise":
 
-        return {"kind": kind, "span": statement_span, "value": legacy_expression(node["value"])}
+        return {"kind": kind, "payload": legacy_expression(node["value"]), "span": statement_span, "value": legacy_expression(node["value"])}
 
     if kind == "declaration":
 
