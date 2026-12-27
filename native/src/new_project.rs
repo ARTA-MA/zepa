@@ -854,10 +854,18 @@ mod tests {
         let checksum = crate::registry::sha256_hex(&archive);
         let archive_path = base.join("my-tpl-1.2.0.pkg");
         fs::write(&archive_path, &archive).unwrap();
-        let index = format!(
-            "{{\"packages\":[{{\"name\":\"my-tpl\",\"version\":\"1.2.0\",\"source\":\"file://{}\",\"checksum\":\"{checksum}\",\"permissions\":[\"network\"]}}]}}",
-            archive_path.display()
-        );
+        // serde_json escapes the path: a raw Windows path (C:\\Users\\...)
+        // interpolated into JSON text is an invalid escape sequence.
+        let index = serde_json::json!({
+            "packages": [{
+                "name": "my-tpl",
+                "version": "1.2.0",
+                "source": format!("file://{}", archive_path.display()),
+                "checksum": checksum,
+                "permissions": ["network"],
+            }]
+        })
+        .to_string();
         let index_path = base.join("index.json");
         fs::write(&index_path, index).unwrap();
         let target = base.join("demo-app");

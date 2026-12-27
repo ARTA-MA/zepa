@@ -2646,11 +2646,18 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
         result = subprocess.run(args, capture_output=True, text=True, env=clean_env)
         if (result.returncode != 0 and "-lsqlite3" in args
                 and "cannot find -lsqlite3" in result.stderr):
-            # Windows has no libsqlite3 dev symlink and no .so:
-            # link the system winsqlite3.dll import library instead.
+            # Windows has no libsqlite3 dev symlink and no .so, and
+            # mingw ships no winsqlite3 import library either
+            # (ld: cannot find -lwinsqlite3 in CI #1319): link the
+            # system winsqlite3.dll directly, which GNU ld accepts.
             # Linux runtime-only installs use the versioned .so.
-            fallback = ("-lwinsqlite3" if platform.system() == "Windows"
-                        else "-l:libsqlite3.so.0")
+            if platform.system() == "Windows":
+                dll = os.path.join(
+                    os.environ.get("SystemRoot", r"C:\Windows"),
+                    "System32", "winsqlite3.dll")
+                fallback = dll if os.path.isfile(dll) else "-lwinsqlite3"
+            else:
+                fallback = "-l:libsqlite3.so.0"
             args = [fallback if a == "-lsqlite3" else a
                     for a in args]
             result = subprocess.run(args, capture_output=True, text=True,
