@@ -320,8 +320,7 @@ fn validate_armored_signature(bytes: &[u8]) -> Result<(), String> {
     let mut body = &inner[body_start..];
     // Optional CRC24 line: `=` + 4 base64 characters, last line only.
     if let Some((crc, rest)) = body.split_last() {
-        if crc.starts_with('=') {
-            let crc = &crc[1..];
+        if let Some(crc) = crc.strip_prefix('=') {
             if crc.len() != 4 || !crc.bytes().all(is_base64_byte) {
                 return Err(malformed("bad armor CRC line"));
             }

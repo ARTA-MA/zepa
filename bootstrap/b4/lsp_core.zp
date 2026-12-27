@@ -1,5 +1,5 @@
 # Owned LSP core candidate.
-# Mirrors native/src/lsp.rs framing, lifecycle, document store,
+# Mirrors the reference lsp implementation framing, lifecycle, document store,
 # incremental sync and position-encoding rules, with an owned stdio
 # loop (serve_stdio) on the stdin/stdout primitives. Diagnostics and
 # the semantic providers (completion/hover/...) are deliberately
