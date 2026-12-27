@@ -1,6 +1,6 @@
 # Contributors
 
-Thank you to everyone who has contributed to Zepa. This list is derived from GitHub's contributor records for this repository (including anonymous commit identities, which GitHub reports as separate entries); the live, authoritative list is at https://github.com/hidecard/zepa/graphs/contributors
+Thank you to everyone who has contributed to Zepa. GitHub lists 8 contributors for this repository; the live, authoritative list is at https://github.com/hidecard/zepa/graphs/contributors
 
 ## Maintainer
 
@@ -9,15 +9,15 @@ Thank you to everyone who has contributed to Zepa. This list is derived from Git
 ## Contributors
 
 - [@yhacomputer-yit](https://github.com/yhacomputer-yit)
-- [@AndredoDisco](https://github.com/AndredoDisco)
+- [@AndrewDisco](https://github.com/AndrewDisco)
 - [@ARTA-MA](https://github.com/ARTA-MA)
-- Kilo (anonymous commit identity reported by GitHub)
+- [@manus-agent](https://github.com/manus-agent)
 
-## Automation
+## Automation and AI agents
 
 - [@github-actions[bot]](https://github.com/apps/github-actions) — CI and automated commits
-
-Some contributors appear in GitHub's records under more than one identity (for example, a GitHub login and an anonymous commit name), so entry counts there do not equal the number of people.
+- Copilot — AI-assisted contributions
+- [@devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) — AI-agent contributions
 
 ## How to contribute
 
