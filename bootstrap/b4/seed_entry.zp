@@ -21,8 +21,11 @@
 import "bootstrap/b4/runner_entry.zp"
 import "bootstrap/b3/vm.zp"
 
+export fn seed_version():
+    return "zepa 2.13.0 (seed)"
+
 export fn seed_usage():
-    return "usage: zepa run <file> [args...] | zepa --help"
+    return "usage: zepa run <file> [args...] | zepa --help | zepa --version"
 
 export fn seed_result(lines, exit_code):
     return {"exit_code": exit_code, "lines": lines}
@@ -34,10 +37,12 @@ export fn seed_tail(args, index, result):
 
 export fn seed_dispatch(args):
     if len(args) == 0:
-        return seed_result([seed_usage()], 1)
+        return seed_result([seed_usage()], 2)
     let command = args[0]
-    if command == "--help" or command == "help":
+    if command == "--help" or command == "-h" or command == "help":
         return seed_result([seed_usage()], 0)
+    if command == "--version" or command == "-V":
+        return seed_result([seed_version()], 0)
     if ends_with(command, ".zp"):
         let bare_result = runner_run_file_with_argv(command, seed_tail(args, 1, []))
         let bare_lines = []
@@ -48,7 +53,7 @@ export fn seed_dispatch(args):
         return seed_result(bare_lines, bare_result["exit_code"])
     if command == "run":
         if len(args) < 2:
-            return seed_result(["error: run_requires_file", seed_usage()], 1)
+            return seed_result(["error: run_requires_file", seed_usage()], 2)
         let result = runner_run_file_with_argv(args[1], seed_tail(args, 2, []))
         let lines = []
         for value in result["output"]:
@@ -56,7 +61,7 @@ export fn seed_dispatch(args):
         if result["error"] != none:
             lines = append(lines, "error: " + result["error"])
         return seed_result(lines, result["exit_code"])
-    return seed_result(["error: unknown_command:" + command, seed_usage()], 1)
+    return seed_result(["error: unknown_command:" + command, seed_usage()], 2)
 
 export fn seed_main():
     let result = seed_dispatch(argv())

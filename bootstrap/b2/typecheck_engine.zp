@@ -631,10 +631,21 @@ export fn b2c_check_block(statements, state, functions, expected_return, source_
             current = b2c_check_statement(statement, current, functions, expected_return, source_name)
     return current
 
+export fn b2c_has_while_else(statement):
+    # Same direct-shape test as parser.zp has_direct_while_else
+    # (engine is standalone): else_branch after the condition key,
+    # so a nested while/else in the body does not count.
+    let parts = split(json(statement), "\"condition\":")
+    if len(parts) == 0:
+        return false
+    return contains(parts[len(parts) - 1], "\"else_branch\":{")
+
 export fn b2c_check_while(statement, state, functions, expected_return, source_name):
     let head_environment = state["environment"]
     let head_errors = state["errors"]
     let exit_environment = state["environment"]
+    let break_environment = state["environment"]
+    let else_environment = state["environment"]
     let iteration = 0
     let converged = false
     while iteration < 8 and not converged:
@@ -646,6 +657,8 @@ export fn b2c_check_while(statement, state, functions, expected_return, source_n
         let body = b2c_check_block(statement["body"]["statements"], b2c_state_with_edges(paths["then"], errors, true, [], []), functions, expected_return, source_name)
         exit_environment = b2c_merge_env(state["environment"], exit_environment, paths["else"])
         exit_environment = b2c_merge_break_states(body["breaks"], exit_environment)
+        break_environment = b2c_merge_break_states(body["breaks"], break_environment)
+        else_environment = b2c_merge_env(state["environment"], else_environment, paths["else"])
         let back_environment = b2c_merge_env(state["environment"], head_environment, body["environment"])
         let names = b2c_mutated_names(state["environment"], back_environment)
         converged = b2c_env_equal(head_environment, back_environment, names)
@@ -654,6 +667,12 @@ export fn b2c_check_while(statement, state, functions, expected_return, source_n
         iteration = iteration + 1
     if not converged:
         head_errors = b2c_append_error_unique(head_errors, b2c_error(source_name, statement, "ZEPA-FLOW-001", "loop dataflow did not converge within the analysis limit"))
+    if b2c_has_while_else(statement) and statement["else_branch"] != none:
+        # Else runs on the condition-false path (breaks skip it);
+        # its breaks/continues target an enclosing loop.
+        let else_state = b2c_check_block(statement["else_branch"]["statements"], b2c_state_with_edges(else_environment, head_errors, true, [], []), functions, expected_return, source_name)
+        let merged_environment = b2c_merge_env(state["environment"], else_state["environment"], break_environment)
+        return b2c_state_with_edges(merged_environment, else_state["errors"], true, state["breaks"] + else_state["breaks"], state["continues"] + else_state["continues"])
     return b2c_state_with_edges(exit_environment, head_errors, true, state["breaks"], state["continues"])
 
 export fn b2c_check_for(statement, state, functions, expected_return, source_name):

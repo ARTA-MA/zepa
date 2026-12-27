@@ -86,6 +86,11 @@ export fn runner_run_resolved(source, seen, argv):
     let state = vm_run_with_argv(program, argv)
     if state["error"] != none:
         return runner_result("error", state["output"], state["error"], 1)
+    let guest_exit = vm_exit_code(state)
+    if guest_exit != none:
+        if guest_exit == 0:
+            return runner_result("ok", state["output"], none, 0)
+        return runner_result("error", state["output"], "exit:" + str(guest_exit), guest_exit)
     return runner_result("ok", state["output"], none, 0)
 
 export fn runner_run_source(source):

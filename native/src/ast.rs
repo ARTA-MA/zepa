@@ -141,6 +141,11 @@ pub(crate) enum Stmt {
     While {
         condition: Spanned<Expr>,
         body: Program,
+        // `while ... else:` runs when the condition goes false
+        // without `break` (owned parser/seed lowering semantics;
+        // LANG-021). Absent in AST JSON when `None`, matching the
+        // owned parser node shape.
+        else_branch: Option<Program>,
     },
     For {
         binding: String,
@@ -1589,9 +1594,29 @@ fn parse_block(
                     "unexpected 'elif' without a matching 'if' at line {line_number}"
                 ));
             } else {
+                // `while ... else:` — the owned parser
+                // (bootstrap/b1/parser.zp) and seed lowering accept
+                // an else block at the loop indent; the reference
+                // previously rejected it as unexpected 'else:'.
+                let mut else_branch = None;
+                if *cursor < lines.len()
+                    && lines[*cursor].indent == indent
+                    && lines[*cursor].text == "else:"
+                {
+                    let clause_line = lines[*cursor].number;
+                    *cursor += 1;
+                    if *cursor >= lines.len() || lines[*cursor].indent <= indent {
+                        return Err(format!(
+                            "else requires an indented block at line {clause_line}"
+                        ));
+                    }
+                    let else_indent = lines[*cursor].indent;
+                    else_branch = Some(parse_block(lines, cursor, else_indent, depth + 1)?);
+                }
                 Stmt::While {
                     condition: condition_or_iterable,
                     body,
+                    else_branch,
                 }
             };
             program.statements.push(Spanned::new(
@@ -1641,9 +1666,19 @@ fn validate_flow(program: &Program, in_function: bool, in_loop: bool) -> Result<
             }
             Stmt::Function { body, .. } => validate_flow(body, true, false)?,
             Stmt::Class { body, .. } => validate_flow(body, false, false)?,
-            Stmt::While { body, .. } | Stmt::For { body, .. } => {
-                validate_flow(body, in_function, true)?
+            Stmt::While {
+                body, else_branch, ..
+            } => {
+                validate_flow(body, in_function, true)?;
+                if let Some(else_branch) = else_branch {
+                    // The else block is not inside this loop: a
+                    // `break`/`continue` there targets an enclosing
+                    // loop, exactly as in the seed lowering where
+                    // breaks patch past the else block.
+                    validate_flow(else_branch, in_function, in_loop)?;
+                }
             }
+            Stmt::For { body, .. } => validate_flow(body, in_function, true)?,
             Stmt::If {
                 then_branch,
                 else_branch,
@@ -2216,7 +2251,11 @@ mod tests {
     fn rejects_invalid_control_flow_blocks() {
         assert!(parse_program("if ready:\nvalue = 1\n").is_err());
         assert!(parse_program("for item:\n    continue\n").is_err());
+        // while/else is accepted (owned-parser parity, LANG-021),
+        // but `break` inside the else block is outside this loop.
         assert!(parse_program("while ready:\n    break\nelse:\n    break\n").is_err());
+        parse_program("while ready:\n    break\nelse:\n    say \"done\"\n")
+            .expect("while/else should parse");
         assert!(parse_program("    value = 1\n").is_err());
     }
 

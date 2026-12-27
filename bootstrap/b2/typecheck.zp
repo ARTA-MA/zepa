@@ -3779,7 +3779,10 @@ export fn b2c_expand_alias_statements(statements, aliases, result):
                         result = append(result, {"condition": statement["condition"], "else_branch": else_branch, "kind": kind, "span": statement["span"], "then_branch": {"statements": b2c_expand_alias_statements(statement["then_branch"]["statements"], aliases, [])}})
                     else:
                         if kind == "while":
-                            result = append(result, {"body": {"statements": b2c_expand_alias_statements(statement["body"]["statements"], aliases, [])}, "condition": statement["condition"], "kind": kind, "span": statement["span"]})
+                            let expanded_while = {"body": {"statements": b2c_expand_alias_statements(statement["body"]["statements"], aliases, [])}, "condition": statement["condition"], "kind": kind, "span": statement["span"]}
+                            if has_direct_while_else(statement) and statement["else_branch"] != none:
+                                expanded_while = {"body": expanded_while["body"], "condition": statement["condition"], "else_branch": {"statements": b2c_expand_alias_statements(statement["else_branch"]["statements"], aliases, [])}, "kind": kind, "span": statement["span"]}
+                            result = append(result, expanded_while)
                         else:
                             if kind == "for":
                                 result = append(result, {"binding": statement["binding"], "body": {"statements": b2c_expand_alias_statements(statement["body"]["statements"], aliases, [])}, "iterable": statement["iterable"], "kind": kind, "span": statement["span"]})

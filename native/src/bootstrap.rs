@@ -250,7 +250,15 @@ fn collect_typed_ir_declarations(program: &Program, env: &mut TypedIrEnv) {
                     collect_typed_ir_declarations(else_branch, env);
                 }
             }
-            Stmt::While { body, .. } | Stmt::For { body, .. } => {
+            Stmt::While {
+                body, else_branch, ..
+            } => {
+                collect_typed_ir_declarations(body, env);
+                if let Some(else_branch) = else_branch {
+                    collect_typed_ir_declarations(else_branch, env);
+                }
+            }
+            Stmt::For { body, .. } => {
                 collect_typed_ir_declarations(body, env);
             }
             Stmt::TryCatch {
@@ -398,8 +406,13 @@ fn typed_ir_statement(
                 fields.insert("else_branch".into(), typed_ir_nested(else_branch, env));
             }
         }
-        Stmt::While { body, .. } => {
+        Stmt::While {
+            body, else_branch, ..
+        } => {
             fields.insert("body".into(), typed_ir_nested(body, env));
+            if let Some(else_branch) = else_branch {
+                fields.insert("else_branch".into(), typed_ir_nested(else_branch, env));
+            }
         }
         Stmt::For {
             binding,
@@ -973,9 +986,16 @@ fn stmt_json(statement: &Spanned<Stmt>) -> JsonValue {
             fields.insert("kind", json!("if"));
             fields.insert("then_branch", program_json(then_branch));
         }
-        Stmt::While { condition, body } => {
+        Stmt::While {
+            condition,
+            body,
+            else_branch,
+        } => {
             fields.insert("body", program_json(body));
             fields.insert("condition", expr_json(condition));
+            if let Some(else_branch) = else_branch {
+                fields.insert("else_branch", program_json(else_branch));
+            }
             fields.insert("kind", json!("while"));
         }
         Stmt::For {
@@ -1254,10 +1274,28 @@ fn classify_error(message: &str) -> (&'static str, Option<usize>, Option<usize>)
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_error, driver_status_json, status_json, token_json, tokens_json, typed_ir_program,
+        classify_error, driver_status_json, program_json, status_json, token_json, tokens_json,
+        typed_ir_program,
     };
     use crate::lexer::{tokenize_with_spans, Token};
     use std::path::Path;
+
+    #[test]
+    fn while_else_ast_and_typed_ir_carry_else_branch() {
+        let program = crate::ast::parse_program(
+            "let count: number = 0\nwhile count < 5:\n    count = count + 1\nelse:\n    let label: text = \"done\"\n",
+        )
+        .expect("while/else parses");
+        let ast = program_json(&program).to_string();
+        assert!(ast.contains("\"else_branch\""), "{ast}");
+        let ir = typed_ir_program(&program).to_string();
+        assert!(ir.contains("\"else_branch\""), "{ir}");
+        assert!(ir.contains("\"label\""), "{ir}");
+        // Without else, the key stays absent (owned node shape).
+        let plain =
+            crate::ast::parse_program("while false:\n    say \"x\"\n").expect("plain while parses");
+        assert!(!program_json(&plain).to_string().contains("else_branch"));
+    }
 
     #[test]
     fn status_is_explicitly_b0_and_not_self_hosted() {

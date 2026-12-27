@@ -116,7 +116,14 @@ def _stmt_json(node: dict, line_number: int = 0) -> str:
         return '{"condition":' + _expr_json(node.get("condition", {})) + ',"else_branch":' + else_str + ',"kind":"if","span":' + span_str + ',"then_branch":' + then_str + "}"
     if kind == "while":
         body_str = '{"statements":[' + ",".join(_stmt_json(s) for s in node.get("body", {}).get("statements", [])) + ']}'
-        return '{"body":' + body_str + ',"condition":' + _expr_json(node.get("condition", {})) + ',"kind":"while","span":' + span_str + "}"
+        # Owned-parser shape: else_branch present only when the
+        # source has a while/else block (previously dropped here
+        # even though _parse_while_statement collected it).
+        else_branch = node.get("else_branch")
+        else_str = ""
+        if else_branch is not None:
+            else_str = ',"else_branch":{"statements":[' + ",".join(_stmt_json(s) for s in else_branch.get("statements", [])) + ']}'
+        return '{"body":' + body_str + ',"condition":' + _expr_json(node.get("condition", {})) + else_str + ',"kind":"while","span":' + span_str + "}"
     if kind == "for":
         body_str = '{"statements":[' + ",".join(_stmt_json(s) for s in node.get("body", {}).get("statements", [])) + ']}'
         return '{"binding":' + _quoted(node.get("binding", "")) + ',"body":' + body_str + ',"iterable":' + _expr_json(node.get("iterable", {})) + ',"kind":"for","span":' + span_str + "}"

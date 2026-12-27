@@ -1453,6 +1453,38 @@ pub fn run_source_captured(source: &str) -> (String, Option<String>) {
 
 #[cfg(test)]
 mod run_source_tests {
+    use super::run_source;
+
+    #[test]
+    fn while_else_runs_on_condition_false_and_skips_on_break() {
+        // Owned parser + seed lowering semantics (LANG-021): the
+        // else block runs when the condition goes false, and
+        // `break` jumps past it.
+        let output = run_source(
+            "let count = 0\nwhile count < 3:\n    count = count + 1\nelse:\n    say \"done\"\nsay count\n",
+        )
+        .expect("while/else must run");
+        assert_eq!(output, "done\n3\n");
+        let output = run_source(
+            "let count = 0\nwhile count < 3:\n    count = count + 1\n    break\nelse:\n    say \"done\"\nsay count\n",
+        )
+        .expect("while/else with break must run");
+        assert_eq!(output, "1\n");
+        // Initially-false condition still runs else; return inside
+        // else exits the function.
+        let output = run_source(
+            "fn probe() -> text:\n    while false:\n        say \"body\"\n    else:\n        return \"else\"\n    return \"after\"\nsay probe()\n",
+        )
+        .expect("while/else return must run");
+        assert_eq!(output, "else\n");
+        // `break` in a nested while/else targets the enclosing loop.
+        let output = run_source(
+            "let outer = 0\nwhile outer < 3:\n    outer = outer + 1\n    while false:\n        say \"inner\"\n    else:\n        break\n    say \"unreachable\"\nsay outer\n",
+        )
+        .expect("nested while/else break must run");
+        assert_eq!(output, "1\n");
+    }
+
     #[test]
     fn captures_say_output() {
         assert_eq!(

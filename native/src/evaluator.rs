@@ -3716,7 +3716,13 @@ fn ast_contains_super_init(program: &Program) -> bool {
             ast_contains_super_init(then_branch)
                 || else_branch.as_ref().is_some_and(ast_contains_super_init)
         }
-        Stmt::While { body, .. } | Stmt::For { body, .. } => ast_contains_super_init(body),
+        Stmt::While {
+            body, else_branch, ..
+        } => {
+            ast_contains_super_init(body)
+                || else_branch.as_ref().is_some_and(ast_contains_super_init)
+        }
+        Stmt::For { body, .. } => ast_contains_super_init(body),
         _ => false,
     })
 }
@@ -5714,7 +5720,11 @@ fn execute_ast_program_with_frame(
                     Flow::Continue
                 }
             }
-            Stmt::While { condition, body } => {
+            Stmt::While {
+                condition,
+                body,
+                else_branch,
+            } => {
                 let mut iterations = 0;
                 loop {
                     // Assignments in the body write only the frame; sync
@@ -5724,7 +5734,15 @@ fn execute_ast_program_with_frame(
                     if !ast_expression_with_context(condition, vars, Some(frame), funcs, context)?
                         .truthy()
                     {
-                        break Flow::Continue;
+                        // Condition went false without `break`: run
+                        // the else block (seed lowering patches the
+                        // false jump to else, breaks past it).
+                        break match else_branch {
+                            Some(branch) => execute_ast_program_with_frame(
+                                branch, vars, funcs, context, base, frame,
+                            )?,
+                            None => Flow::Continue,
+                        };
                     }
                     match execute_ast_program_with_frame(body, vars, funcs, context, base, frame)? {
                         Flow::Continue | Flow::LoopContinue => {}

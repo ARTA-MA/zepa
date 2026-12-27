@@ -1,9 +1,14 @@
 
 export fn vm_registries():
-    return {"active": 0 - 1, "argv": [], "modules": [], "tasks": []}
+    return {"active": 0 - 1, "argv": [], "exit_code": none, "modules": [], "tasks": []}
 
 export fn vm_registries_with_argv(argv):
-    return {"active": 0 - 1, "argv": argv, "modules": [], "tasks": []}
+    return {"active": 0 - 1, "argv": argv, "exit_code": none, "modules": [], "tasks": []}
+
+export fn vm_exit_code(state):
+    if contains(json(state["registries"]), "\"exit_code\""):
+        return state["registries"]["exit_code"]
+    return none
 
 export fn vm_argv(state):
     if contains(json(state["registries"]), "\"argv\""):
@@ -1721,6 +1726,17 @@ export fn vm_step(state, instruction):
             catch host_error:
                 return vm_fail(arguments["state"], host_error)
             return vm_push(arguments["state"], vm_from_json_value(db_result))
+        if name == "exit":
+            if instruction["argc"] != 1:
+                return vm_fail(arguments["state"], "arity_error:exit")
+            if type(arguments["values"][0]) != "number":
+                return vm_fail(arguments["state"], "exit expects a number")
+            # Guest exit halts the VM (uncatchable, like the C backends'
+            # process exit); it must never exit the host interpreter.
+            # The code rides in registries so runner_entry can surface it.
+            let registries = arguments["state"]["registries"]
+            registries["exit_code"] = arguments["values"][0]
+            return vm_state_with(none, true, arguments["state"]["handlers"], arguments["state"]["ip"], arguments["state"]["locals"], arguments["state"]["output"], arguments["state"]["stack"], arguments["state"]["frames"], arguments["state"]["functions"], registries)
         if name == "diagnostic":
             if instruction["argc"] != 2:
                 return vm_fail(arguments["state"], "arity_error:diagnostic")
