@@ -81,6 +81,11 @@ pub(crate) enum Expr {
     Call {
         callee: Box<Spanned<Expr>>,
         args: Vec<CallArg>,
+        // Explicit generic type arguments (`identity<number>(42)`),
+        // mirroring the owned parser's call `type_args`. Empty for
+        // ordinary calls; absent in AST JSON when empty, matching
+        // the while/else `else_branch` convention.
+        type_args: Vec<String>,
     },
     Await(Box<Spanned<Expr>>),
     Propagate(Box<Spanned<Expr>>),
@@ -470,9 +475,76 @@ impl AstParser {
         }
     }
 
+    /// Speculatively scan `<type, ...>(` at the cursor without
+    /// consuming on failure. A type is a name with an optional
+    /// nested `<...>` argument list (`list<list<number>>`); the
+    /// scan is depth-capped like expression nesting. On success
+    /// the cursor sits on the call `(` and the rendered type
+    /// arguments are returned.
+    fn scan_explicit_type_args(&mut self) -> Option<Vec<String>> {
+        fn scan_type(
+            tokens: &[crate::lexer::SpannedToken],
+            cursor: &mut usize,
+            depth: usize,
+        ) -> Option<String> {
+            if depth > MAX_NESTING_DEPTH {
+                return None;
+            }
+            let name = match tokens.get(*cursor).map(|token| &token.token) {
+                Some(crate::lexer::Token::Name(name)) => name.clone(),
+                _ => return None,
+            };
+            *cursor += 1;
+            if !matches!(
+                tokens.get(*cursor).map(|token| &token.token),
+                Some(crate::lexer::Token::Less)
+            ) {
+                return Some(name);
+            }
+            *cursor += 1;
+            let mut args = Vec::new();
+            loop {
+                args.push(scan_type(tokens, cursor, depth + 1)?);
+                match tokens.get(*cursor).map(|token| &token.token) {
+                    Some(crate::lexer::Token::Comma) => *cursor += 1,
+                    Some(crate::lexer::Token::Greater) => {
+                        *cursor += 1;
+                        break;
+                    }
+                    _ => return None,
+                }
+            }
+            Some(format!("{name}<{}>", args.join(",")))
+        }
+        let mut cursor = self.cursor + 1;
+        let mut type_args = Vec::new();
+        loop {
+            type_args.push(scan_type(&self.tokens, &mut cursor, 0)?);
+            match self.tokens.get(cursor).map(|token| &token.token) {
+                Some(crate::lexer::Token::Comma) => cursor += 1,
+                Some(crate::lexer::Token::Greater) => {
+                    cursor += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        if !matches!(
+            self.tokens.get(cursor).map(|token| &token.token),
+            Some(crate::lexer::Token::LParen)
+        ) {
+            return None;
+        }
+        self.cursor = cursor;
+        Some(type_args)
+    }
+
     fn parse_postfix(&mut self, mut expression: Spanned<Expr>) -> Result<Spanned<Expr>, String> {
         // Postfix chains also build a left-deep AST iteratively.
         let mut chain = 0usize;
+        // Explicit type arguments scanned ahead of the call parens
+        // (`identity<number>(42)`); consumed by the next call link.
+        let mut pending_type_args: Vec<String> = Vec::new();
         loop {
             // Count only actual postfix links: checking before the
             // match rejected a chain of exactly MAX_EXPRESSION_CHAIN
@@ -484,6 +556,7 @@ impl AstParser {
                     | crate::lexer::Token::Dot
                     | crate::lexer::Token::Question
                     | crate::lexer::Token::LBracket
+                    | crate::lexer::Token::Less
             ) {
                 chain += 1;
                 if chain > MAX_EXPRESSION_CHAIN {
@@ -546,7 +619,23 @@ impl AstParser {
                     expression.node = Expr::Call {
                         callee: Box::new(callee),
                         args,
+                        type_args: std::mem::take(&mut pending_type_args),
                     };
+                }
+                crate::lexer::Token::Less
+                    if pending_type_args.is_empty()
+                        && matches!(expression.node, Expr::Name(_) | Expr::Member { .. }) =>
+                {
+                    // Explicit generic call: only commit when a
+                    // well-formed type-argument list is followed
+                    // immediately by the call parens, exactly the
+                    // shape the owned parser accepts
+                    // (`name<type, ...>(args)`). Anything else is
+                    // the comparison operator and ends postfix.
+                    match self.scan_explicit_type_args() {
+                        Some(type_args) => pending_type_args = type_args,
+                        None => break,
+                    }
                 }
                 crate::lexer::Token::Dot => {
                     self.advance();
@@ -2136,6 +2225,73 @@ mod tests {
             program.statements[0].node,
             Stmt::Function { is_async: true, .. }
         ));
+    }
+
+    #[test]
+    fn parses_explicit_generic_call_type_arguments() {
+        // Owned-parser parity: `identity<number>(42)` carries
+        // type_args instead of parsing as a comparison chain.
+        let expression = parse_expression("identity<number>(42)").expect("explicit generic call");
+        assert!(matches!(
+            &expression.node,
+            Expr::Call { type_args, .. } if type_args == &vec!["number".to_string()]
+        ));
+        let expression =
+            parse_expression("pair<text, list<number>>(\"a\", [1])").expect("nested type args");
+        assert!(matches!(
+            &expression.node,
+            Expr::Call { type_args, .. }
+                if type_args == &vec!["text".to_string(), "list<number>".to_string()]
+        ));
+        let expression = parse_expression("box.id<text>(\"s\")").expect("method type args");
+        assert!(matches!(
+            &expression.node,
+            Expr::Call { callee, type_args, .. }
+                if matches!(callee.node, Expr::Member { .. })
+                    && type_args == &vec!["text".to_string()]
+        ));
+        // Ordinary calls carry no type arguments, and comparisons
+        // without the call-paren shape stay comparisons.
+        let expression = parse_expression("identity(42)").expect("plain call");
+        assert!(matches!(
+            &expression.node,
+            Expr::Call { type_args, .. } if type_args.is_empty()
+        ));
+        let expression = parse_expression("left < right").expect("comparison");
+        assert!(matches!(
+            expression.node,
+            Expr::Binary {
+                op: BinaryOp::Less,
+                ..
+            }
+        ));
+        // Deep type-argument nesting is a diagnostic, not a crash
+        // (speculative scan is depth-capped, then comparison
+        // parsing rejects the shape).
+        let deep = format!(
+            "identity<{}number{}>(1)",
+            "list<".repeat(300),
+            ">".repeat(300)
+        );
+        assert!(parse_expression(&deep).is_err());
+        let expression = parse_expression("left < right > other").expect("comparison chain");
+        assert!(matches!(
+            expression.node,
+            Expr::Binary {
+                op: BinaryOp::Greater,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn for_else_is_rejected_pending_spec_decision() {
+        // LANG-021 covers while/else only; for/else has no spec
+        // decision yet (mega-10 decision-prep), so it must fail
+        // closed with a diagnostic rather than parse silently.
+        let error = parse_program("for item in [1]:\n    say item\nelse:\n    say \"done\"\n")
+            .expect_err("for/else must not parse yet");
+        assert!(!error.is_empty());
     }
 
     #[test]

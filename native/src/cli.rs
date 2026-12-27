@@ -49,7 +49,10 @@ Usage:
   zepa registry fetch <index-url>       Validate a trusted remote index
   zepa registry cache <index> <source> <name> <ver> [cache]
                                       Cache a checksum-verified package
-  zepa registry gc [--dry-run] [dir]     Remove unreferenced registry cache files
+  zepa registry gc [--dry-run] [--json] [dir]
+                                      Remove unreferenced registry cache files
+  zepa registry cache list [--json] [dir]
+                                      List cached registry packages and sizes
   zepa registry serve <root> [bind]     Serve an authenticated local registry
   zepa registry publish <url> <archive> <name> <ver> <sha256>
                                       Publish a verified package archive
@@ -64,6 +67,10 @@ Usage:
   zepa build --locked [dir]              Require and validate the existing zepa.lock
   zepa new <dir>                         Create a complete user-managed Zepa project
   zepa new <name> --template <t>         Scaffold a bundled template (hello|cli|api|library)
+  zepa new <name> --template registry:<package>[@<version>] [--registry <url>]
+                                      Scaffold a registry template package
+  zepa new registry:<package>[@<version>]
+                                      Same, named after the package
   zepa new --list [--json]               List bundled templates for `zepa new`
   zepa dev [dir]                         Run the Zepa-native Web server entrypoint
   zepa web check [dir]                   Validate a Zepa Web project
@@ -2004,6 +2011,74 @@ fn run_publish_command(args: &[String]) {
     println!("submit the .pkg and this metadata to zepa-packages with a pull request");
 }
 
+struct RegistryCacheEntry {
+    name: String,
+    version: String,
+    checksum: String,
+    bytes: u64,
+    path: PathBuf,
+}
+
+/// List `<cache>/<name>/<version>/<checksum>.pkg` entries in
+/// deterministic (name, version, checksum) order. A missing cache
+/// directory is an empty cache, not an error; stray files that do
+/// not match the layout are ignored (gc owns their cleanup).
+fn list_registry_cache(cache: &Path) -> Result<Vec<RegistryCacheEntry>, String> {
+    fn sorted_dirs(dir: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map_err(|error| format!("registry cache read failed: {error}"))?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<Result<_, _>>()
+            .map_err(|error| format!("registry cache read failed: {error}"))?;
+        paths.sort();
+        Ok(paths)
+    }
+    if !cache.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for name_dir in sorted_dirs(cache)? {
+        if !name_dir.is_dir() {
+            continue;
+        }
+        let Some(name) = name_dir.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        for version_dir in sorted_dirs(&name_dir)? {
+            if !version_dir.is_dir() {
+                continue;
+            }
+            let Some(version) = version_dir.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            for file in sorted_dirs(&version_dir)? {
+                let Some(checksum) =
+                    file.file_stem()
+                        .and_then(|value| value.to_str())
+                        .filter(|stem| {
+                            file.extension().and_then(|value| value.to_str()) == Some("pkg")
+                                && stem.len() == 64
+                                && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        })
+                else {
+                    continue;
+                };
+                let bytes = std::fs::metadata(&file)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0);
+                entries.push(RegistryCacheEntry {
+                    name: name.to_string(),
+                    version: version.to_string(),
+                    checksum: checksum.to_string(),
+                    bytes,
+                    path: file,
+                });
+            }
+        }
+    }
+    Ok(entries)
+}
+
 pub fn run_cli(args: &[String]) {
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("zepa {} (native)", env!("CARGO_PKG_VERSION"));
@@ -2485,11 +2560,18 @@ pub fn run_cli(args: &[String]) {
         }
         return;
     }
-    if args.len() >= 3 && args.len() <= 5 && args[1] == "registry" && args[2] == "gc" {
+    if args.len() >= 3 && args.len() <= 6 && args[1] == "registry" && args[2] == "gc" {
         let mut dry_run = false;
+        let mut json_output = false;
         let mut dir = PathBuf::from(".");
         for argument in &args[3..] {
-            if argument == "--dry-run" {
+            if argument == "--json" {
+                if json_output {
+                    eprintln!("Zepa registry error: duplicate --json");
+                    process::exit(EXIT_USAGE_ERROR);
+                }
+                json_output = true;
+            } else if argument == "--dry-run" {
                 if dry_run {
                     eprintln!("Zepa registry error: duplicate --dry-run");
                     process::exit(EXIT_USAGE_ERROR);
@@ -2512,22 +2594,115 @@ pub fn run_cli(args: &[String]) {
         };
         match crate::registry::gc_cache(&cache, &referenced, dry_run) {
             Ok(report) => {
-                let action = if report.dry_run {
-                    "would remove"
+                if json_output {
+                    let candidates: Vec<String> = report
+                        .candidates
+                        .iter()
+                        .map(|path| path.to_string_lossy().replace('\\', "/"))
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": true,
+                            "command": "registry gc",
+                            "dry_run": report.dry_run,
+                            "removed": report.removed,
+                            "candidates": candidates,
+                        })
+                    );
                 } else {
-                    "removed"
-                };
-                println!(
-                    "registry cache gc: {} candidate(s)",
-                    report.candidates.len()
-                );
-                for path in report.candidates {
-                    let portable_path = path.to_string_lossy().replace('\\', "/");
-                    println!("{action}: {portable_path}");
+                    let action = if report.dry_run {
+                        "would remove"
+                    } else {
+                        "removed"
+                    };
+                    println!(
+                        "registry cache gc: {} candidate(s)",
+                        report.candidates.len()
+                    );
+                    for path in report.candidates {
+                        let portable_path = path.to_string_lossy().replace('\\', "/");
+                        println!("{action}: {portable_path}");
+                    }
                 }
             }
             Err(error) => {
                 eprintln!("Zepa registry error: {error}");
+                process::exit(EXIT_PROGRAM_FAILURE);
+            }
+        }
+        return;
+    }
+    if args.len() >= 4
+        && args.len() <= 6
+        && args[1] == "registry"
+        && args[2] == "cache"
+        && args[3] == "list"
+    {
+        let mut json_output = false;
+        let mut dir = PathBuf::from(".");
+        for argument in &args[4..] {
+            if argument == "--json" {
+                if json_output {
+                    eprintln!("Zepa registry error: duplicate --json");
+                    process::exit(EXIT_USAGE_ERROR);
+                }
+                json_output = true;
+            } else if argument.starts_with('-') {
+                eprintln!("Zepa registry error: unknown cache list option: {argument}");
+                process::exit(EXIT_USAGE_ERROR);
+            } else if dir != Path::new(".") {
+                eprintln!("Zepa registry error: cache list accepts one project directory");
+                process::exit(EXIT_USAGE_ERROR);
+            } else {
+                dir = PathBuf::from(argument);
+            }
+        }
+        let cache = project_cache_root(&dir);
+        match list_registry_cache(&cache) {
+            Ok(entries) => {
+                let total_bytes: u64 = entries.iter().map(|entry| entry.bytes).sum();
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": true,
+                            "command": "registry cache list",
+                            "cache_root": cache.to_string_lossy().replace('\\', "/"),
+                            "total_bytes": total_bytes,
+                            "entries": entries.iter().map(|entry| serde_json::json!({
+                                "name": entry.name,
+                                "version": entry.version,
+                                "checksum": entry.checksum,
+                                "bytes": entry.bytes,
+                                "path": entry.path.to_string_lossy().replace('\\', "/"),
+                            })).collect::<Vec<_>>(),
+                        })
+                    );
+                } else if entries.is_empty() {
+                    println!("registry cache is empty: {}", cache.display());
+                } else {
+                    for entry in &entries {
+                        println!(
+                            "{} {} {} ({} bytes)",
+                            entry.name, entry.version, entry.checksum, entry.bytes
+                        );
+                    }
+                    println!(
+                        "registry cache: {} package(s), {total_bytes} bytes",
+                        entries.len()
+                    );
+                }
+            }
+            Err(error) => {
+                if json_output {
+                    println!(
+                        "{}",
+                        serde_json::json!({"ok": false, "command": "registry cache list", "error": error})
+                    );
+                } else {
+                    eprintln!("Zepa registry error: {error}");
+                }
                 process::exit(EXIT_PROGRAM_FAILURE);
             }
         }
@@ -3099,5 +3274,40 @@ mod tests {
         let parsed = super::parse_publish_args(&args(&[])).unwrap();
         assert!(!parsed.dry_run);
         assert!(parse_publish_args(&args(&["--upload"])).is_err());
+    }
+
+    #[test]
+    fn registry_cache_list_is_sorted_and_ignores_stray_files() {
+        let root = std::env::temp_dir().join(format!("zepa-cache-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let checksum = "a".repeat(64);
+        for (name, version, bytes) in [
+            ("json", "0.2.0", 3usize),
+            ("json", "0.1.0", 5),
+            ("log", "1.0.0", 7),
+        ] {
+            let dir = root.join(name).join(version);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{checksum}.pkg")), vec![b'x'; bytes]).unwrap();
+        }
+        std::fs::write(root.join("stray.txt"), "x").unwrap();
+        std::fs::write(root.join("json").join("0.1.0").join("notes.txt"), "x").unwrap();
+        let entries = super::list_registry_cache(&root).unwrap();
+        let summary: Vec<(&str, &str, u64)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.version.as_str(), entry.bytes))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("json", "0.1.0", 5),
+                ("json", "0.2.0", 3),
+                ("log", "1.0.0", 7)
+            ]
+        );
+        assert!(super::list_registry_cache(&root.join("missing"))
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

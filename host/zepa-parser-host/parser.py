@@ -134,7 +134,7 @@ def _stmt_json(node: dict, line_number: int = 0) -> str:
     if kind == "function":
         params = node.get("params", [])
         params_str = ",".join(
-            '{"annotation":' + ("null" if p.get("annotation") is None else _quoted(p["annotation"])) + ',"default":null,"name":' + _quoted(p.get("name", "")) + "}"
+            '{"annotation":' + ("null" if p.get("annotation") is None else _quoted(p["annotation"])) + ',"default":' + ("null" if p.get("default") is None else _quoted(p["default"])) + ',"name":' + _quoted(p.get("name", "")) + "}"
             for p in params
         )
         type_params = node.get("type_params", [])
@@ -281,6 +281,85 @@ def _indent_width(line: str) -> int:
     return len(line) - len(trimmed)
 
 
+def _find_last_top_level_op(value: str, level):
+    """Last top-level (depth-0, outside strings) operator from level."""
+    depth = 0
+    in_string = False
+    string_char = ""
+    found = None
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if in_string:
+            if ch == "\\":
+                i += 1
+            elif ch == string_char:
+                in_string = False
+        elif ch in ('"', "'"):
+            in_string = True
+            string_char = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0:
+            for op, op_name in level:
+                if value[i:i + len(op)] == op:
+                    found = (i, op, op_name)
+                    break
+        i += 1
+    return found
+
+
+def _split_params(param_str: str):
+    """Split a parameter list at commas outside (), [], {} and <>.
+
+    Generic annotations contain commas (`map<text, number>`) that
+    the generic top-level splitter would cut in half.
+    """
+    parts = []
+    current = ""
+    depth = 0
+    angle = 0
+    in_string = False
+    string_char = ""
+    i = 0
+    while i < len(param_str):
+        ch = param_str[i]
+        if in_string:
+            current += ch
+            if ch == "\\" and i + 1 < len(param_str):
+                i += 1
+                current += param_str[i]
+            elif ch == string_char:
+                in_string = False
+        elif ch in ('"', "'"):
+            in_string = True
+            string_char = ch
+            current += ch
+        elif ch in "([{":
+            depth += 1
+            current += ch
+        elif ch in ")]}":
+            depth -= 1
+            current += ch
+        elif ch == "<" and depth == 0:
+            angle += 1
+            current += ch
+        elif ch == ">" and depth == 0 and angle > 0:
+            angle -= 1
+            current += ch
+        elif ch == "," and depth == 0 and angle == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += ch
+        i += 1
+    if current.strip():
+        parts.append(current)
+    return parts
+
+
 def _parse_expression_str(raw: str, start_column: int = 1):
     if not raw or not raw.strip():
         return {"kind": "name", "name": raw.strip(), "span": _span(1, start_column, len(raw))}
@@ -394,14 +473,20 @@ def _parse_expression_str(raw: str, start_column: int = 1):
                 bin_span = _span(1, start_column, right_span["column"] + right_span["length"] - start_column)
                 return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
 
-    for op, op_name, op_len in [(" + ", "add", 3), (" - ", "subtract", 3), (" * ", "multiply", 3), (" / ", "divide", 3), (" % ", "remainder", 3)]:
-        parts = _split_top_level(value, op)
-        if len(parts) >= 2:
-            left_text = parts[0]
-            right_text = op.join(parts[1:])
+    # Additive and multiplicative levels are left-associative like
+    # the Rust reference: split at the LAST top-level operator of
+    # the level, so `3 / 7 % 2` is `(3 / 7) % 2`, not `3 / (7 % 2)`.
+    for level in [
+        [(" + ", "add"), (" - ", "subtract")],
+        [(" * ", "multiply"), (" / ", "divide"), (" % ", "remainder")],
+    ]:
+        found = _find_last_top_level_op(value, level)
+        if found is not None:
+            index, op, op_name = found
+            left_text = value[:index]
+            right_text = value[index + len(op):]
             left = _parse_expression_str(left_text, start_column)
-            right = _parse_expression_str(right_text, start_column + len(left_text) + op_len)
-            left_span = left.get("span", _span(1, start_column, 0))
+            right = _parse_expression_str(right_text, start_column + index + len(op))
             right_span = right.get("span", _span(1, start_column, 0))
             bin_span = _span(1, start_column, right_span["column"] + right_span["length"] - start_column)
             return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
@@ -543,17 +628,24 @@ def _parse_function_header(trimmed: str, line_number: int, body_column: int = 1)
     params = []
     if "(" in header and ")" in header:
         param_str = header.split("(", 1)[1].split(")", 1)[0]
-        for p in _split_top_level(param_str, ","):
+        for p in _split_params(param_str):
             p = p.strip()
             if not p:
                 continue
+            # Default value: `name: text = "world"` / `name = 1`.
+            # The annotation must not swallow the default.
+            default = None
+            eq_idx = _find_top_level(p, "=")
+            if eq_idx is not None and p[eq_idx:eq_idx + 2] != "==":
+                default = p[eq_idx + 1:].strip()
+                p = p[:eq_idx].strip()
             if ":" in p:
                 colon_idx = _find_top_level(p, ":")
                 param_name = p[:colon_idx].strip()
                 annotation = p[colon_idx + 1:].strip()
-                params.append({"annotation": annotation, "default": None, "name": param_name})
+                params.append({"annotation": annotation, "default": default, "name": param_name})
             else:
-                params.append({"annotation": None, "default": None, "name": p})
+                params.append({"annotation": None, "default": default, "name": p})
     return_type = None
     if "->" in header:
         rt = header.split("->")[1].strip()

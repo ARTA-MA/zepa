@@ -307,9 +307,9 @@ for required in \
     'export fn runner_run_source_with_argv(' \
     'export fn runner_run_file_with_argv(' \
     'export fn runner_resolve_imports(' \
-    'seed_compile_program(resolved["source"])' \
+    'seed_compile_program_checked(resolved["source"])' \
     '"import_not_found:" + import_path' \
-    'vm_run_with_argv(program, argv)' \
+    'vm_run_with_argv(checked["program"], argv)' \
     '"file_not_found:" + path'; do
     if ! grep -Fq "$required" "$RUNNER_ENTRY"; then
         echo "FAIL: runner entry missing required structure: $required" >&2
@@ -824,10 +824,10 @@ runner_argv_index:["second"]:ok:0
 runner_argv_default_empty:[[],0]:ok:0
 runner_argv_file:[2]:ok:0
 zepa_owned_runner_entry_r3
-seed_help:["usage: zepa run <file> [args...] | zepa --help | zepa --version"]:0
-seed_no_args:["usage: zepa run <file> [args...] | zepa --help | zepa --version"]:2
-seed_unknown:["error: unknown_command:bogus","usage: zepa run <file> [args...] | zepa --help | zepa --version"]:2
-seed_run_no_file:["error: run_requires_file","usage: zepa run <file> [args...] | zepa --help | zepa --version"]:2
+seed_help:["usage: zepa run <file> [args...] | zepa check <file.zp> | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp>... | zepa doctor | zepa --help | zepa --version"]:0
+seed_no_args:["usage: zepa run <file> [args...] | zepa check <file.zp> | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp>... | zepa doctor | zepa --help | zepa --version"]:2
+seed_unknown:["error: unknown_command:bogus","usage: zepa run <file> [args...] | zepa check <file.zp> | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp>... | zepa doctor | zepa --help | zepa --version"]:2
+seed_run_no_file:["error: run_requires_file","usage: zepa run <file> [args...] | zepa check <file.zp> | zepa fmt [--check] <file.zp> | zepa lint <file.zp> | zepa test <file_test.zp>... | zepa doctor | zepa --help | zepa --version"]:2
 seed_run_missing:["error: file_not_found:.zepa-seed-missing.zp"]:1
 seed_run_file:["42"]:0
 seed_run_argv:["2"]:0

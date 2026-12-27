@@ -28,7 +28,7 @@ Zepa is distributed as a native executable. After Zepa is installed, a project c
 | Lockfile | `zepa.lock` |
 | Runtime | Standalone native executable |
 | Platforms | Linux x86_64, Windows x86_64, macOS ARM64 |
-| Bootstrap stage | **B4 certified (acceptance-contract scope)** — first earned under the former Zap name (CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324)), re-earned under the Zepa name 2026-12-25: full-evidence CI #1231 on master `32e80f9` passed 20/20 jobs (0 failed / 0 cancelled / 0 skipped), including B4 Platform Evidence on Linux, Windows, and macOS plus the cross-platform comparison; Rust remains reference owner of complete semantics (`self_hosted=false`, see boundary below) |
+| Bootstrap stage | **B4 certified (acceptance-contract scope)** — first earned under the former Zap name (CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324)), re-earned under the Zepa name 2026-12-25 (full-evidence CI #1231, master `32e80f9`, 20/20) and again after mega-9 (full-evidence CI #1303, master `e2e8cca`, 20/20 jobs — 0 failed / 0 cancelled / 0 skipped — including B4 Platform Evidence on Linux, Windows, and macOS plus the cross-platform comparison); Rust remains reference owner of complete semantics (`self_hosted=false`, see boundary below) |
 | Reference implementation | Rust native CLI/runtime remains the owner of complete semantics |
 | License | MIT |
 | Repository | [github.com/hidecard/zepa](https://github.com/hidecard/zepa) |

@@ -24,10 +24,11 @@ test -s "$RAW" || fail 'raw observation file is empty'
 test -s "$PROVENANCE" || fail 'provenance sidecar is empty'
 test "$(awk 'END { print NR - 1 }' "$RAW")" -eq 7 || fail 'one-repeat run did not emit seven suite rows'
 test "$(head -n 1 "$RAW")" = 'suite,iteration,elapsed_seconds' || fail 'raw observation header changed'
-for field in schema_version status generated_at_utc git_commit target_triple runner_os os_release kernel architecture cpu_model rustc cargo binary binary_sha256 benchmark_script_sha256 repeats warmups suites raw_observations; do
+for field in schema_version status generated_at_utc git_commit target_triple runner_os os_release kernel architecture cpu_model rustc cargo binary binary_sha256 benchmark_script_sha256 build_mode repeats warmups suites raw_observations; do
   awk -F '\t' -v expected="$field" 'NR > 1 && $1 == expected { found=1 } END { exit found ? 0 : 1 }' "$PROVENANCE" || fail "missing provenance field: $field"
 done
 grep -q $'^status\tpassed$' "$PROVENANCE" || fail 'successful benchmark did not record passed status'
+grep -Eq $'^build_mode\t(rebuilt-locked|skip-build-opt-out)$' "$PROVENANCE" || fail 'build_mode not recorded'
 grep -Eq $'^binary_sha256\t[0-9a-f]{64}$' "$PROVENANCE" || fail 'binary SHA-256 digest is not hexadecimal'
 grep -Eq $'^benchmark_script_sha256\t[0-9a-f]{64}$' "$PROVENANCE" || fail 'script SHA-256 digest is not hexadecimal'
 scripts/aggregate_benchmark.sh "$RAW" "$SUMMARY" >/dev/null

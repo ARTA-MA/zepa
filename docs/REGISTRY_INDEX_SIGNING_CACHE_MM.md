@@ -16,8 +16,9 @@ check နှင့် dependency resolution အားလုံးသည် polic
   လုပ်သည်။
 - **Signature မရှိ (remote):** warning ပြပြီး checksum-only ဖြင့်
   ဆက်လုပ်သည်။ လက်ရှိ unsigned live registry ဆက်အလုပ်လုပ်သည်။
-- **ရှိသော်လည်း malformed** (armored OpenPGP မဟုတ်၊ အရွယ်လွန်):
-  အမြဲ fail closed။
+- **ရှိသော်လည်း malformed** (armored OpenPGP block အတိအကျ တစ်ခုတည်း
+  မဟုတ်၊ armor ပတ်လည် junk/HTML ပါ၊ base64 body သို့မဟုတ် CRC line
+  မမှန်၊ အရွယ်လွန်): အမြဲ fail closed။
 - **ရှိပြီး ပုံစံမှန်:** ဤ build တွင် OpenPGP verifier မပါသေးပါ
   (လက်ရှိ dependency များမှာ base64/serde_json/regex/sha2 နှင့်
   host rusqlite/ureq သာ; rPGP ကဲ့သို့ pure-Rust OpenPGP crate ကို
@@ -55,8 +56,12 @@ verify-with-warning release၊ နောက်ဆုံး fail-closed default �
   error အတိုင်းပင်။ Network failure တွင်လည်း cached index သို့
   warning ဖြင့် fallback လုပ်သည် (search/info သာ)။
 - Cached bytes ကို ဖတ်တိုင်း metadata နှင့် SHA-256 ပြန်စစ်ပြီး
-  cached `.asc` ကိုလည်း signature policy ဖြင့် ပြန်စစ်သည်။
-  ပျက်နေသော entry ကို ယုံကြည်မသုံးဘဲ ပယ်ချသည်။ Write များသည်
+  cached `.asc` ကို metadata နှင့် သူ၏ SHA-256 ဖြင့် ချည်ထားသည်:
+  cached signature ကို ဖျက်/ထည့်/ပြောင်းလျှင် signature status ကို
+  တိတ်တဆိတ် မနှိမ့်ဘဲ entry တစ်ခုလုံး ပယ်ချသည် (ဤ binding မတိုင်မီ
+  cache လုပ်ထားသော entry များ တစ်ကြိမ် ပယ်ချပြီး ပြန် fetch လုပ်သည်)။
+  Cached `.asc` ကိုလည်း signature policy ဖြင့် ပြန်စစ်ပြီး ပျက်နေသော
+  entry ကို ယုံကြည်မသုံးဘဲ ပယ်ချသည်။ Write များသည်
   atomic (temp file + rename၊ metadata နောက်ဆုံး) ဖြစ်သည်။
 - Resolution (`add`/install/lock) သည် ဤ cache ကို **မသုံးပါ**:
   stale index က yank သို့မဟုတ် security removal ကို တိတ်တဆိတ်
@@ -75,7 +80,10 @@ verify-with-warning release၊ နောက်ဆုံး fail-closed default �
   (fixture test များ: throwaway test key၊ tampered index၊
   wrong key၊ expired key)။
 - Maintainer က live index အတွက် `index.json.asc` တင်ရန်နှင့်
-  binary ထဲ pin လုပ်မည့် fingerprint အတည်ပြုရန်။
+  binary ထဲ pin လုပ်မည့် fingerprint အတည်ပြုရန်။ လုပ်ထုံး:
+  `docs/REGISTRY_SIGNING_RUNBOOK_MM.md` (sign + clean-keyring verify +
+  commit တစ်ခုတည်းတွင် တင်ခြင်း၊ registry CI gate၊ pin/rollout
+  အစီအစဉ်၊ rotation/revocation)။
 - Conditional revalidation (ETag/If-Modified-Since, 304) — TTL
   ကုန်လျှင် လက်ရှိတွင် အပြည့် refetch လုပ်သည်။
 - `zepa registry gc` က index-cache entry များ ရှင်းရန်။

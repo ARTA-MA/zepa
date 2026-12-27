@@ -26,7 +26,7 @@ Zepa သည် native executable အဖြစ် ဖြန့်ချိထာ�
 | Lockfile | `zepa.lock` |
 | Runtime | Standalone native executable |
 | Platforms | Linux x86_64၊ Windows x86_64၊ macOS ARM64 |
-| Bootstrap stage | **B4 certified (acceptance-contract scope, အရင် Zap အမည်ဖြင့် ရရှိထားခြင်း)** — genuine seed evidence သည် Linux, Windows, macOS သုံးခုလုံးတွင် CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324) ၌ အောင်မြင်ခဲ့ပြီး; rename နောက် evidence ကို CI တွင် ပြန်လည်ရယူနေဆဲဖြစ်ကာ post-rename full run အောင်မြင်မှသာ certified ဟု ဆိုမည်; complete semantics အတွက် Rust က reference owner အဖြစ် ဆက်ရှိသည် (`self_hosted=false`) |
+| Bootstrap stage | **B4 certified (acceptance-contract scope)** — အရင် Zap အမည်ဖြင့် CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324), Zepa အမည်ဖြင့် full-evidence CI #1231 (20/20, master `32e80f9`, 2026-12-25) နှင့် mega-9 နောက် CI #1303 (20/20, master `e2e8cca`); genuine seed evidence Linux, Windows, macOS; complete semantics အတွက် Rust က reference owner ဆက်ရှိသည် (`self_hosted=false`) |
 | Reference implementation | Complete semantics အတွက် Rust native CLI/runtime က reference owner အဖြစ် ဆက်ရှိသည် |
 | License | MIT |
 | Repository | [github.com/hidecard/zepa](https://github.com/hidecard/zepa) |

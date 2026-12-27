@@ -305,6 +305,18 @@ macro_rules! stable_builtin {
     ("config_path", "system") => {
         stable_builtin!("config_path", "system", DeterminismClass::ExternalIo)
     };
+    ("stdin_read_line", "system") => {
+        stable_builtin!("stdin_read_line", "system", DeterminismClass::ExternalIo)
+    };
+    ("stdin_read_exact", "system") => {
+        stable_builtin!("stdin_read_exact", "system", DeterminismClass::ExternalIo)
+    };
+    ("stdout_write", "system") => {
+        stable_builtin!("stdout_write", "system", DeterminismClass::ExternalIo)
+    };
+    ("stdout_flush", "system") => {
+        stable_builtin!("stdout_flush", "system", DeterminismClass::ExternalIo)
+    };
     ("basename", "system") => {
         stable_builtin!("basename", "system", DeterminismClass::Pure)
     };
@@ -454,6 +466,10 @@ pub(crate) const PUBLIC_BUILTINS: &[PublicBuiltin] = &[
     stable_builtin!("env_get", "system"),
     stable_builtin!("config_dir", "system"),
     stable_builtin!("config_path", "system"),
+    stable_builtin!("stdin_read_line", "system"),
+    stable_builtin!("stdin_read_exact", "system"),
+    stable_builtin!("stdout_write", "system"),
+    stable_builtin!("stdout_flush", "system"),
     stable_builtin!("basename", "system"),
     stable_builtin!("dirname", "system"),
     stable_builtin!("url_parse", "network"),
@@ -495,9 +511,8 @@ mod tests {
                 DeterminismClass::InputDeterministic
             }
             "log_record" | "log_json" => DeterminismClass::Pure,
-            "env" | "has_env" | "env_get" | "config_dir" | "config_path" => {
-                DeterminismClass::ExternalIo
-            }
+            "env" | "has_env" | "env_get" | "config_dir" | "config_path" | "stdin_read_line"
+            | "stdin_read_exact" | "stdout_write" | "stdout_flush" => DeterminismClass::ExternalIo,
             _ => expected_determinism(domain),
         }
     }

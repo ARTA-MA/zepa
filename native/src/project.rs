@@ -1989,6 +1989,10 @@ pub struct ManifestPermissions {
     pub network: bool,
     pub filesystem: FilesystemPermission,
     pub process: bool,
+    /// Raw stdin/stdout access (`stdin_read_line`, `stdin_read_exact`,
+    /// `stdout_write`, `stdout_flush`) for protocol servers such as an
+    /// owned LSP implementation.
+    pub stdio: bool,
     /// Named environment variables the package may read. The names stay
     /// in the manifest; the index only records the `env` capability.
     pub env: Vec<String>,
@@ -2015,6 +2019,9 @@ impl ManifestPermissions {
         }
         if self.process {
             permissions.push("process".to_string());
+        }
+        if self.stdio {
+            permissions.push("stdio".to_string());
         }
         permissions
     }
@@ -2069,6 +2076,9 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
             "process" => {
                 permissions.process = parse_permission_bool(key, value, line_number)?;
             }
+            "stdio" => {
+                permissions.stdio = parse_permission_bool(key, value, line_number)?;
+            }
             "filesystem" => {
                 permissions.filesystem = match parse_permission_string(key, value, line_number)? {
                     "none" => FilesystemPermission::None,
@@ -2086,7 +2096,7 @@ pub fn manifest_permissions(manifest: &str) -> Result<ManifestPermissions, Strin
             }
             _ => {
                 return Err(format!(
-                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, env"
+                    "zepa.toml: unknown permissions key `{key}` at line {line_number}; known keys are network, filesystem, process, stdio, env"
                 ));
             }
         }
@@ -3886,6 +3896,28 @@ pub(crate) fn build_pkg(
     version: &str,
     files: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, String> {
+    // Reject anything extraction would reject (or that could make the
+    // archive depend on input order): duplicate paths, absolute or
+    // traversing paths, backslash separators, empty components. The
+    // packer is the determinism boundary for registry checksums, so
+    // it fails closed instead of emitting an archive no client can
+    // install. Timestamps are always zero (SOURCE_DATE_EPOCH is not
+    // consulted): identical inputs pack to identical bytes anywhere.
+    let mut seen = std::collections::HashSet::new();
+    for (relative, _) in files {
+        let valid = !relative.is_empty()
+            && !relative.starts_with('/')
+            && !relative.contains('\\')
+            && relative
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..");
+        if !valid {
+            return Err(format!("package entry path is not packable: {relative}"));
+        }
+        if !seen.insert(relative.as_str()) {
+            return Err(format!("duplicate package entry path: {relative}"));
+        }
+    }
     let mut sorted: Vec<&(String, Vec<u8>)> = files.iter().collect();
     sorted.sort_by(|left, right| left.0.cmp(&right.0));
     let mut output = Vec::new();
@@ -3938,6 +3970,15 @@ pub(crate) const PUBLISH_CAPABILITY_BUILTINS: &[(&str, &[&str])] = &[
         ],
     ),
     ("process", &["run_command", "spawn_process"]),
+    (
+        "stdio",
+        &[
+            "stdin_read_line",
+            "stdin_read_exact",
+            "stdout_write",
+            "stdout_flush",
+        ],
+    ),
 ];
 
 /// Blank out string literals and `#` comments so a capability name
@@ -4293,6 +4334,35 @@ mod package_command_tests {
         assert_eq!(&first[108..116], b"0000000\0");
         assert_eq!(&first[136..148], b"00000000000\0");
         assert_eq!(&first[257..265], &[117, 115, 116, 97, 114, 0, 48, 48]);
+    }
+
+    #[test]
+    fn pack_rejects_duplicates_and_traversal_and_ignores_input_order() {
+        let files = vec![
+            ("src/main.zp".to_string(), b"say 1\n".to_vec()),
+            ("LICENSE".to_string(), b"MIT\n".to_vec()),
+            ("zepa.toml".to_string(), b"[package]\n".to_vec()),
+        ];
+        let mut reversed = files.clone();
+        reversed.reverse();
+        assert_eq!(
+            build_pkg("demo", "0.1.0", &files).unwrap(),
+            build_pkg("demo", "0.1.0", &reversed).unwrap(),
+            "input order must not change packed bytes"
+        );
+        for bad in [
+            vec![
+                ("LICENSE".to_string(), b"a".to_vec()),
+                ("LICENSE".to_string(), b"b".to_vec()),
+            ],
+            vec![("../escape.zp".to_string(), b"x".to_vec())],
+            vec![("/abs.zp".to_string(), b"x".to_vec())],
+            vec![("src\\main.zp".to_string(), b"x".to_vec())],
+            vec![("src//main.zp".to_string(), b"x".to_vec())],
+            vec![("".to_string(), b"x".to_vec())],
+        ] {
+            assert!(build_pkg("demo", "0.1.0", &bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

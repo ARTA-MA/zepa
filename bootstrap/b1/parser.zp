@@ -78,6 +78,11 @@ export fn rebase_expression_span(node, line_delta, column_delta):
 
         return {"kind": kind, "name": node["name"], "span": rebased}
 
+    if kind == "await":
+
+        return {"kind": kind, "span": rebased, "value": rebase_expression_span(node["value"], line_delta, column_delta)}
+
+
     if kind == "unary":
 
         return {"kind": kind, "op": node["op"], "span": rebased, "value": rebase_expression_span(node["value"], line_delta, column_delta)}
@@ -1542,6 +1547,30 @@ export fn parse_generic_constraints(header):
 
 export fn parse_generic_function(lines):
     let header = trim(lines[0])
+
+    # Prefixes before `fn`: `async fn` (is_async), visibility
+    # (`public fn` methods) and `export fn`. Previously the name was
+    # sliced at offset 3 unconditionally, so `async fn main():`
+    # produced name "nc fn main" with is_async=false, diverging
+    # from the Rust reference and Python host.
+    let is_async = false
+    let visibility = "public"
+    let exported = false
+    let prefix = header
+    if starts_with(prefix, "export "):
+        exported = true
+        prefix = trim(substring(prefix, 7, len(prefix)))
+    if starts_with(prefix, "public "):
+        prefix = trim(substring(prefix, 7, len(prefix)))
+    if starts_with(prefix, "private "):
+        visibility = "private"
+        prefix = trim(substring(prefix, 8, len(prefix)))
+    if starts_with(prefix, "protected "):
+        visibility = "protected"
+        prefix = trim(substring(prefix, 10, len(prefix)))
+    if starts_with(prefix, "async "):
+        is_async = true
+        prefix = trim(substring(prefix, 6, len(prefix)))
 
     let open_index = 0
 

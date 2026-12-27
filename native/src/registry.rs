@@ -32,6 +32,7 @@ pub const KNOWN_PACKAGE_PERMISSIONS: &[&str] = &[
     "filesystem:read",
     "filesystem:write",
     "process",
+    "stdio",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

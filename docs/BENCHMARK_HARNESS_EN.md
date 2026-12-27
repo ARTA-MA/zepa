@@ -1,11 +1,11 @@
 **Current release line:** v2.13.0
 # Zepa Native Benchmark Harness
 
-**Verified baseline:** Zepa v2.11.18
+**Verified baseline:** see `benchmark-results/native-summary.csv` and its provenance sidecar (do not quote a version from this page)
 
-**Status:** Repeatable benchmark baseline and regression gate for Zepa v2.4.0
+**Status:** Repeatable benchmark runner and regression gate; timings are same-machine regression evidence, not cross-machine performance claims
 
-The repository now includes `scripts/benchmark_native.sh`, a dependency-free benchmark runner for the native interpreter. It builds `native/target/release/zepa` with the locked dependency graph when necessary, creates temporary source fixtures, runs each fixture a configurable number of times, and writes stable raw CSV columns: `suite`, `iteration`, and `elapsed_seconds`. M2-BENCH-01 also writes a provenance sidecar, `ZEPA_BENCH_PROVENANCE` (defaulting to the raw CSV basename with `.provenance.tsv`), containing the run status, UTC timestamp, commit, target triple, operating-system/kernel/architecture, CPU description when available, Rust/Cargo versions, binary and benchmark-script SHA-256 digests, repeat/warm-up counts, suite list, and raw-observation path.
+The repository now includes `scripts/benchmark_native.sh`, a dependency-free benchmark runner for the native interpreter. It rebuilds `native/target/release/zepa` with the locked dependency graph on every run (incremental when unchanged), so a stale binary is never benchmarked under the current commit; `ZEPA_BENCH_SKIP_BUILD=1` is an explicit opt-out recorded as `build_mode` in the provenance sidecar. Each suite's expected output is verified once before timing, creates temporary source fixtures, runs each fixture a configurable number of times, and writes stable raw CSV columns: `suite`, `iteration`, and `elapsed_seconds`. M2-BENCH-01 also writes a provenance sidecar, `ZEPA_BENCH_PROVENANCE` (defaulting to the raw CSV basename with `.provenance.tsv`), containing the run status, UTC timestamp, commit, target triple, operating-system/kernel/architecture, CPU description when available, Rust/Cargo versions, binary and benchmark-script SHA-256 digests, repeat/warm-up counts, suite list, and raw-observation path.
 
 ## Current benchmark suites
 
@@ -17,7 +17,7 @@ The repository now includes `scripts/benchmark_native.sh`, a dependency-free ben
 | `allocations` | `range(10000)` followed by `enumerate`. | Establish list allocation and collection transformation baseline. |
 | `json` | JSON encoding and decoding of a deterministic numeric list. | Establish conversion and nested-value traversal baseline. |
 | `async` | Spawn, readiness check, and join of a deterministic async task. | Establish task scheduling and completion baseline. |
-| `imports` | Explicit module/import dispatch fixture with a deterministic helper call. | Establish module loading and dispatch coverage without external dependencies. |
+| `imports` | Explicit module/import graph (`app.main` -> `app.core` -> `app.util`) checked with `zepa check`. | Establish module-resolution coverage without external dependencies. Check-only: it does not execute a helper call. |
 
 The fixtures are generated in a temporary directory and do not modify the repository. The output is written to `benchmark-results/native.csv` by default. Set `ZEPA_BENCH_REPEATS` to a positive integer to control measured repetitions, `ZEPA_BENCH_WARMUPS` to a non-negative warm-up count per suite, and `ZEPA_BENCH_OUTPUT` to choose another CSV path. For example:
 
@@ -41,7 +41,7 @@ The harness and aggregator are exercised with positive and zero warm-up settings
 
 `scripts/test_p105_layers.sh` is the dependency-free CI-visible runner for the broader conformance and property layer. It executes deterministic parser and lexer corpora, malformed-program and JSON security corpora, malformed-lockfile cases, standard-library security inputs, registry provenance/property mutations, collection/filesystem regressions, and async cancellation/scheduler determinism cases. Each invocation uses a single stable Cargo test filter and fails immediately on a non-zero result.
 
-The quality job runs this Linux corpus gate, while the build matrix independently compiles and tests Linux, Windows, and macOS targets. This separation keeps corpus diagnostics deterministic without weakening cross-platform compilation and test coverage. The remaining P1-05 gaps are dedicated fuzz targets and allocator/heap-level regression counters; the M2-VERIFY-02 platform-specific input slice is implemented in the native build matrix.
+The quality job runs this Linux corpus gate, while the build matrix independently compiles and tests Linux and Windows on every push/PR and adds macOS in the full tier (nightly, `v*` tag, manual dispatch) to bound macOS runner billing. This separation keeps corpus diagnostics deterministic without weakening cross-platform compilation and test coverage. The remaining P1-05 gaps are dedicated fuzz targets and allocator/heap-level regression counters; the M2-VERIFY-02 platform-specific input slice is implemented in the native build matrix.
 
 For the current validation command:
 

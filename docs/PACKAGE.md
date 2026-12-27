@@ -189,7 +189,10 @@ zepa install path/to/project
 zepa update
 zepa update path/to/project
 zepa registry gc --dry-run path/to/project
-zepa registry gc path/to/project
+zepa registry gc [--json] path/to/project
+zepa registry cache list [--json] path/to/project
+zepa new my-app --template registry:<package>[@<version>] [--registry <url>]
+zepa new registry:<package>[@<version>]
 zepa build path/to/project
 zepa main.zp
 zepa fmt main.zp

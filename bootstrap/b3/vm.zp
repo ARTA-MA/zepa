@@ -83,6 +83,17 @@ export fn vm_pop(state):
     let next = vm_state_with(state["error"], state["halted"], state["handlers"], state["ip"], state["locals"], state["output"], vm_stack_without_last(stack), state["frames"], state["functions"], state["registries"])
     return {"error": none, "value": stack[index], "state": next}
 
+export fn vm_assert_truthy(value):
+    if value == none or value == false or value == "false":
+        return false
+    if type(value) == "number" and value == 0:
+        return false
+    if type(value) == "text" and len(value) == 0:
+        return false
+    if starts_with(json(value), "[") and len(value) == 0:
+        return false
+    return true
+
 export fn vm_fail_halt(state, message):
     return vm_state_with(message, true, state["handlers"], state["ip"], state["locals"], state["output"], state["stack"], state["frames"], state["functions"], state["registries"])
 
@@ -1520,6 +1531,17 @@ export fn vm_step(state, instruction):
             if awaited["error"] != none:
                 return vm_fail(arguments["state"], awaited["error"])
             return vm_push(awaited["state"], awaited["value"])
+        if name == "assert":
+            if instruction["argc"] != 1 and instruction["argc"] != 2:
+                return vm_fail(arguments["state"], "assert expects one or two arguments, got " + str(instruction["argc"]))
+            if vm_assert_truthy(arguments["values"][0]):
+                return vm_push(arguments["state"], none)
+            let assert_message = "assertion failed"
+            if instruction["argc"] == 2:
+                if type(arguments["values"][1]) != "text":
+                    return vm_fail(arguments["state"], "assert expects message as text")
+                assert_message = arguments["values"][1]
+            return vm_fail(arguments["state"], assert_message + ": expected true, got " + vm_to_text(arguments["values"][0]))
         if name == "exists":
             if instruction["argc"] != 1:
                 return vm_fail(arguments["state"], "arity_error:exists")

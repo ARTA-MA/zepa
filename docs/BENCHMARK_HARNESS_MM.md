@@ -17,7 +17,7 @@ Repository တွင် native interpreter အတွက် dependency-free bench
 | `allocations` | `range(10000)` ပြီးနောက် `enumerate` လုပ်ခြင်း။ | List allocation နှင့် collection transformation baseline တည်ဆောက်ရန်။ |
 | `json` | Deterministic numeric list ကို JSON encode/decode လုပ်ခြင်း။ | Conversion နှင့် nested-value traversal baseline တည်ဆောက်ရန်။ |
 | `async` | Deterministic async task ကို spawn၊ readiness စစ်ဆေးခြင်းနှင့် join လုပ်ခြင်း။ | Task scheduling နှင့် completion baseline တည်ဆောက်ရန်။ |
-| `imports` | External dependency မလိုသော explicit module/import dispatch fixture နှင့် deterministic helper call။ | Module loading နှင့် dispatch coverage ကို တည်ဆောက်ရန်။ |
+| `imports` | External dependency မလိုသော explicit module/import graph ကို `zepa check` ဖြင့် စစ်ဆေးသော fixture (check-only; helper call ကို execute မလုပ်ပါ)။ | Module loading နှင့် dispatch coverage ကို တည်ဆောက်ရန်။ |
 
 Fixture များကို temporary directory ထဲတွင် ဖန်တီးသောကြောင့် repository ကို မပြောင်းလဲပါ။ Default output ကို `benchmark-results/native.csv` တွင် ရေးသားပြီး `ZEPA_BENCH_REPEATS` ဖြင့် measured repetition အရေအတွက်ကို positive integer အဖြစ် သတ်မှတ်နိုင်ပြီး `ZEPA_BENCH_WARMUPS` ဖြင့် suite တစ်ခုချင်းစီအတွက် warm-up အကြိမ်ရေကို သတ်မှတ်နိုင်ပါသည်။ `ZEPA_BENCH_OUTPUT` ဖြင့် အခြား CSV path ကို ရွေးနိုင်ပါသည်။ ဥပမာ:
 

@@ -580,7 +580,13 @@ fn substitute_type_params(ty: &str, bindings: &HashMap<String, String>) -> Optio
 /// bind by parameter name, `self` is skipped for methods), then
 /// substitute into the return annotation. Async signatures yield
 /// `future<T>` so `await` can unwrap them.
-fn inferred_call_type(sig: &FnSig, args: &[CallArg], env: &TypedIrEnv, skip_self: bool) -> String {
+fn inferred_call_type(
+    sig: &FnSig,
+    args: &[CallArg],
+    type_args: &[String],
+    env: &TypedIrEnv,
+    skip_self: bool,
+) -> String {
     let Some(return_type) = &sig.return_type else {
         return "unknown".into();
     };
@@ -592,6 +598,19 @@ fn inferred_call_type(sig: &FnSig, args: &[CallArg], env: &TypedIrEnv, skip_self
         ))
         .collect();
     let mut bindings: HashMap<String, String> = HashMap::new();
+    // Explicit type arguments (`identity<number>(42)`) pin the
+    // parameters first, mirroring the owned typechecker; argument
+    // binding below must then agree or the result is unknown.
+    // An arity mismatch is unknown here (the diagnostic surface
+    // owns the error), never a guessed substitution.
+    if !type_args.is_empty() {
+        if type_args.len() != sig.type_params.len() {
+            return "unknown".into();
+        }
+        for (param, actual) in sig.type_params.iter().zip(type_args.iter()) {
+            bindings.insert(param.clone(), actual.clone());
+        }
+    }
     let mut positional = 0usize;
     for arg in args {
         let (param, value) = match arg {
@@ -725,10 +744,14 @@ fn inferred_expr_type(expression: &Spanned<Expr>, env: &TypedIrEnv) -> String {
                 "unknown".into()
             }
         }
-        Expr::Call { callee, args } => match &callee.node {
+        Expr::Call {
+            callee,
+            args,
+            type_args,
+        } => match &callee.node {
             Expr::Name(name) => {
                 if let Some(sig) = env.functions.get(name) {
-                    inferred_call_type(sig, args, env, false)
+                    inferred_call_type(sig, args, type_args, env, false)
                 } else if name == "new" {
                     // Class construction is `new("Point")`, yielding
                     // the named class type when it is declared here.
@@ -771,7 +794,9 @@ fn inferred_expr_type(expression: &Spanned<Expr>, env: &TypedIrEnv) -> String {
             Expr::Member { target, member } => {
                 let target_ty = infer(target);
                 match class_member(env, &target_ty, member) {
-                    Some(MemberKind::Method(sig)) => inferred_call_type(sig, args, env, true),
+                    Some(MemberKind::Method(sig)) => {
+                        inferred_call_type(sig, args, type_args, env, true)
+                    }
                     _ => "unknown".into(),
                 }
             }
@@ -1131,13 +1156,20 @@ fn expr_json(expression: &Spanned<Expr>) -> JsonValue {
             fields.insert("kind", json!("conditional"));
             fields.insert("then_branch", expr_json(then_branch));
         }
-        Expr::Call { callee, args } => {
+        Expr::Call {
+            callee,
+            args,
+            type_args,
+        } => {
             fields.insert(
                 "args",
                 JsonValue::Array(args.iter().map(call_arg_json).collect()),
             );
             fields.insert("callee", expr_json(callee));
             fields.insert("kind", json!("call"));
+            if !type_args.is_empty() {
+                fields.insert("type_args", json!(type_args));
+            }
         }
         Expr::Await(value) => {
             fields.insert("kind", json!("await"));
@@ -1376,7 +1408,7 @@ mod tests {
         // Every declaration below previously serialized without an
         // `inferred_type` (nested blocks) or as `unknown`/`T`
         // (member, method, await, unannotated generic call).
-        let source = "class Point:\n    let x: number = 1\n    public let label = \"p\"\n    fn get_x(self) -> number:\n        let doubled = self.x + 1\n        return doubled\n    public fn id<T>(self, value: T) -> T:\n        return value\nasync fn answer() -> number:\n    return 7\nfn identity<T>(value: T) -> T:\n    return value\nfn pair<T>(a: T, b: T) -> T:\n    return a\nlet p = new(\"Point\")\nlet px = p.x\nlet table = {\"a\": 1, \"b\": 2}\nlet ta = table.a\nlet pending = answer()\nlet got = await pending\nlet direct = await answer()\nlet ident = identity(7)\nlet conflict = pair(1, \"x\")\nlet method = p.get_x()\nlet generic_method = p.id(\"s\")\nlet wrapped = some(3)\nif true:\n    let inside = px + 1\n    say inside\nfor n in [1, 2]:\n    let squared = n * n\n    say squared\nfn outer(a: number) -> number:\n    let local = a + 1\n    if local > 0:\n        let deep = local * 2\n        return deep\n    return local\nlet after = inside\n";
+        let source = "class Point:\n    let x: number = 1\n    public let label = \"p\"\n    fn get_x(self) -> number:\n        let doubled = self.x + 1\n        return doubled\n    public fn id<T>(self, value: T) -> T:\n        return value\nasync fn answer() -> number:\n    return 7\nfn identity<T>(value: T) -> T:\n    return value\nfn pair<T>(a: T, b: T) -> T:\n    return a\nlet p = new(\"Point\")\nlet px = p.x\nlet table = {\"a\": 1, \"b\": 2}\nlet ta = table.a\nlet pending = answer()\nlet got = await pending\nlet direct = await answer()\nlet ident = identity(7)\nlet explicit = identity<number>(7)\nlet explicit_arity = identity<number, text>(7)\nlet explicit_conflict = identity<text>(7)\nlet conflict = pair(1, \"x\")\nlet method = p.get_x()\nlet generic_method = p.id(\"s\")\nlet wrapped = some(3)\nif true:\n    let inside = px + 1\n    say inside\nfor n in [1, 2]:\n    let squared = n * n\n    say squared\nfn outer(a: number) -> number:\n    let local = a + 1\n    if local > 0:\n        let deep = local * 2\n        return deep\n    return local\nlet after = inside\n";
         let program = crate::ast::parse_program(source).expect("parse");
         let artifact = typed_ir_program(&program);
         fn collect(node: &serde_json::Value, out: &mut Vec<(String, String)>) {
@@ -1419,6 +1451,9 @@ mod tests {
             ("got", "number"),
             ("direct", "number"),
             ("ident", "number"),
+            ("explicit", "number"),
+            ("explicit_arity", "unknown"),
+            ("explicit_conflict", "unknown"),
             ("conflict", "unknown"),
             ("method", "number"),
             ("generic_method", "text"),

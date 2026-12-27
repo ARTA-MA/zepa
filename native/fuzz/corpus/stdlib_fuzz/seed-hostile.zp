@@ -1,0 +1,1 @@
+say process_run("echo", ["x"])

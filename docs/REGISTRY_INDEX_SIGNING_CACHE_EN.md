@@ -16,8 +16,9 @@ and dependency resolution all load the index through one policy
   fetched when present.
 - **Absent signature (remote):** warning, proceed checksum-only.
   The current unsigned live registry keeps working.
-- **Present but malformed** (not armored OpenPGP, oversized):
-  fail closed, always.
+- **Present but malformed** (not exactly one armored OpenPGP
+  block, junk/HTML around the armor, bad base64 body or CRC line,
+  oversized): fail closed, always.
 - **Present and well-formed:** this build has no OpenPGP verifier
   yet (existing dependencies are base64/serde_json/regex/sha2 plus
   host rusqlite/ureq; a pure-Rust OpenPGP crate such as rPGP in the
@@ -58,8 +59,13 @@ claim verification before the verifier actually runs.
   before. A network failure also falls back to the cached index
   with a warning (search/info only).
 - Cached bytes are SHA-256 re-verified against the cache metadata
-  on every read, the cached `.asc` is re-evaluated against the
-  signature policy, and a corrupt entry is discarded, not trusted.
+  on every read, and the cached `.asc` is bound to the metadata by
+  its own SHA-256: a deleted, added, or altered cached signature
+  discards the whole entry instead of silently downgrading the
+  signature status (entries cached before this binding are
+  discarded once and refetched). The cached `.asc` is also
+  re-evaluated against the signature policy, and a corrupt entry
+  is discarded, not trusted.
   Writes are atomic (temp file + rename, metadata last).
 - Resolution (`add`/install/lock) deliberately does **not** use
   this cache: a stale index must not silently hide a yank or a
@@ -76,7 +82,10 @@ claim verification before the verifier actually runs.
   existing `IndexSignatureVerifier` seam, with fixture tests
   (throwaway test key, tampered index, wrong key, expired key).
 - Maintainer publishing `index.json.asc` for the live index, and
-  confirming the fingerprint to pin in the binary.
+  confirming the fingerprint to pin in the binary. Procedure:
+  `docs/REGISTRY_SIGNING_RUNBOOK_EN.md` (sign + clean-keyring
+  verify + same-commit publish, registry CI gate, pin/rollout
+  order, rotation/revocation).
 - Conditional revalidation (ETag/If-Modified-Since, 304) — the TTL
   cache refetches in full after expiry.
 - `zepa registry gc` pruning index-cache entries.

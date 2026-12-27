@@ -5,8 +5,8 @@
 # non-map, contains non-container, option/error unwrap, len non-
 # container) routed to try handlers instead of exit(1), and seed guest
 # exit(code) halting the VM with the code in registries (never exiting
-# the host), surfaced by runner_entry. C db_* stays unsupported
-# (explicit unknown-function rejection, asserted below);
+# the host), surfaced by runner_entry. C db_* was unsupported here;
+# mega-10 gate 38 adds sqlite linkage to both C backends.
 # self_hosted=false is unchanged.
 set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -97,17 +97,9 @@ with tempfile.TemporaryDirectory() as td:
     out = subprocess.run([str(td / "zp")], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines() == expected, out.stdout
-    # C db_* still explicitly unsupported in both emitters.
-    db_prog = [{"op": "const", "value": ":memory:"},
-               {"op": "call", "name": "db_open", "argc": 1},
-               {"op": "print"}, {"op": "halt"}]
-    try:
-        c_backend.emit_c_from_bytecode(
-            {"kind": "zepa.bytecode", "schema_version": 1,
-             "instructions": db_prog}, str(td / "db.c"))
-        raise AssertionError("python C backend accepted db_open")
-    except Exception as exc:
-        assert "db_open" in str(exc), exc
+    # C db_* sqlite linkage is covered by gate 38 (mega-10); here only
+    # assert this non-db program emitted no sqlite dependency.
+    assert "ZEPA_DB_SQLITE_LINK" not in (td / "py.c").read_text()
 
 # --- seed VM: same builtins, guest exit halts VM not host ---
 runner = pathlib.Path(".zepa-parity37-seed.zp")

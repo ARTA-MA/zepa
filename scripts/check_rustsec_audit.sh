@@ -19,5 +19,6 @@ if ! command -v "$AUDIT_BIN" >/dev/null 2>&1; then
 fi
 
 "$AUDIT_BIN" --version
-cd native
-exec "$AUDIT_BIN" audit
+# Audit every locked graph CI audits; native-only missed host/zepa-host.
+"$AUDIT_BIN" audit --file native/Cargo.lock
+"$AUDIT_BIN" audit --file host/zepa-host/Cargo.lock

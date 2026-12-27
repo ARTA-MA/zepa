@@ -1,0 +1,29 @@
+# Offline tests. Run: zepa test .
+use "src/app"
+
+let items = [{"name": "tea", "price": 800, "qty": 3}, {"name": "mohinga", "price": 2500, "qty": 2}]
+let result = split_bill(items, 3, 10)
+assert(result["ok"] == true and result["subtotal"] == 7400, "subtotal is price*qty summed")
+assert(result["service"] == 740 and result["total"] == 8140, "10% service on integer kyat")
+assert(result["shares"][0] == 2714 and result["shares"][1] == 2713 and result["shares"][2] == 2713, "remainder goes to the first people")
+
+let summed = 0
+for share in result["shares"]:
+    summed = summed + share
+assert(summed == result["total"], "shares add back up to the total exactly")
+
+let even = split_bill([{"name": "rice", "price": 1000, "qty": 2}], 2, 0)
+assert(even["total"] == 2000 and even["shares"][0] == 1000 and even["shares"][1] == 1000, "even split, no service")
+
+let solo = split_bill(items, 1, 10)
+assert(len(solo["shares"]) == 1 and solo["shares"][0] == solo["total"], "one person pays the whole total")
+
+assert(split_bill(items, 0, 10)["error"] == "people_must_be_at_least_1", "zero people rejected, no divide by zero")
+assert(split_bill([], 2, 10)["error"] == "no_items", "empty receipt rejected")
+assert(split_bill(items, 2, 101)["error"] == "service_pct_out_of_range", "service over 100% rejected")
+assert(split_bill([{"name": "bad", "price": -5, "qty": 1}], 2, 0)["error"] == "bad_item", "negative price rejected")
+assert(split_bill([{"name": "bad", "price": 5, "qty": 0}], 2, 0)["error"] == "bad_item", "zero qty rejected")
+assert(contains(render(result), "total 8140 kyat for 3 people"), "render headline")
+assert(contains(render(split_bill([], 1, 0)), "error: no_items"), "render error")
+
+say "receipt-splitter tests passed"

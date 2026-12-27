@@ -68,7 +68,16 @@ export fn expression_node(expression):
         let callee = trim(substring(value, 0, open_index))
         let argument_text = trim(substring(value, open_index + 1, len(value) - 1))
         let args = expression_call_arguments(argument_text)
-        return {"args": args, "callee": {"kind": "name", "name": callee, "span": span(1, 1, len(callee))}, "kind": "call", "span": span(1, 1, len(value))}
+        # Explicit generic call (`identity<number>(42)`): carry
+        # type_args like the owned parser instead of folding the
+        # type arguments into the callee name.
+        let type_args = generic_parameters_from_name(callee)
+        let callee_name = callee
+        if len(type_args) > 0:
+            callee_name = trim(split(callee, "<")[0])
+        if len(type_args) > 0:
+            return {"args": args, "callee": {"kind": "name", "name": callee_name, "span": span(1, 1, len(callee_name))}, "kind": "call", "span": span(1, 1, len(value)), "type_args": type_args}
+        return {"args": args, "callee": {"kind": "name", "name": callee_name, "span": span(1, 1, len(callee_name))}, "kind": "call", "span": span(1, 1, len(value))}
     if contains(value, " or "):
         return binary_expression_node(value, " or ", "or")
     if contains(value, " and "):

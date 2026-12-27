@@ -529,6 +529,37 @@ impl RuntimeState {
         Ok(())
     }
 
+    /// Emit raw text with no added newline (`stdout_write`): the same
+    /// output budget and capture sink as `say`, so embedding hosts see
+    /// exactly the bytes a terminal would. Returns bytes written.
+    pub(crate) fn emit_raw(&mut self, text: &str) -> Result<usize, String> {
+        self.memory_budget.reserve_output(text.len() as u64)?;
+        match &self.output_sink {
+            Some(sink) => sink.borrow_mut().push_str(text),
+            None => {
+                use std::io::Write as _;
+                let stdout = std::io::stdout();
+                let mut lock = stdout.lock();
+                lock.write_all(text.as_bytes())
+                    .map_err(|error| format!("stdout_write failed: {error}"))?;
+            }
+        }
+        Ok(text.len())
+    }
+
+    /// Flush stdout (`stdout_flush`); a no-op for a capture sink, whose
+    /// bytes are already visible to the host.
+    pub(crate) fn flush_output(&mut self) -> Result<(), String> {
+        if self.output_sink.is_none() {
+            use std::io::Write as _;
+            std::io::stdout()
+                .lock()
+                .flush()
+                .map_err(|error| format!("stdout_flush failed: {error}"))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn reset_for_run(&mut self) {
         self.workspace_root = None;
         self.memory_budget = MemoryBudget::new();

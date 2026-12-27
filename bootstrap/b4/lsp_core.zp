@@ -1,0 +1,327 @@
+# Owned LSP core candidate.
+# Mirrors native/src/lsp.rs framing, lifecycle, document store,
+# incremental sync and position-encoding rules, with an owned stdio
+# loop (serve_stdio) on the stdin/stdout primitives. Diagnostics and
+# the semantic providers (completion/hover/...) are deliberately
+# absent; handle() reports them as unimplemented instead of faking
+# results. Not yet wired as `zepa lsp` (Rust remains the server).
+
+export fn utf8_byte_len(text):
+    let total = 0
+    for code in codepoints(text):
+        if code < 128:
+            total = total + 1
+        else:
+            if code < 2048:
+                total = total + 2
+            else:
+                if code < 65536:
+                    total = total + 3
+                else:
+                    total = total + 4
+    return total
+
+export fn utf16_unit_len(text):
+    let total = 0
+    for code in codepoints(text):
+        if code < 65536:
+            total = total + 1
+        else:
+            total = total + 2
+    return total
+
+# Content-Length counts UTF-8 bytes, while len()/substring() count
+# chars, so framing must go through utf8_byte_len.
+export fn frame_encode(message):
+    let body = json(message)
+    return "Content-Length: " + str(utf8_byte_len(body)) + "\r\n\r\n" + body
+
+export fn find_header_end(buffer):
+    let index = 0
+    while index + 4 <= len(buffer):
+        if substring(buffer, index, index + 4) == "\r\n\r\n":
+            return index
+        index = index + 1
+    return -1
+
+export fn parse_content_length(header):
+    for line in split(header, "\r\n"):
+        if starts_with(line, "Content-Length:"):
+            let digits = trim(substring(line, 15, len(line)))
+            if digits == "":
+                return -1
+            for code in codepoints(digits):
+                if code < 48 or code > 57:
+                    return -1
+            return from_json(digits)
+    return -1
+
+# Decode one frame from the front of buffer. Returns
+# {ok, message, rest} or {ok:false, error, rest:buffer} where error is
+# "incomplete" when more bytes could still complete the frame.
+export fn frame_decode(buffer):
+    let header_end = find_header_end(buffer)
+    if header_end < 0:
+        return {"error": "incomplete", "message": none, "ok": false, "rest": buffer}
+    let length = parse_content_length(substring(buffer, 0, header_end))
+    if length < 0:
+        return {"error": "missing_or_invalid_content_length", "message": none, "ok": false, "rest": buffer}
+    let body_start = header_end + 4
+    let index = body_start
+    let bytes = 0
+    while bytes < length:
+        if index >= len(buffer):
+            return {"error": "incomplete", "message": none, "ok": false, "rest": buffer}
+        bytes = bytes + utf8_byte_len(substring(buffer, index, index + 1))
+        index = index + 1
+    if bytes != length:
+        return {"error": "body_length_not_on_char_boundary", "message": none, "ok": false, "rest": buffer}
+    let body = substring(buffer, body_start, index)
+    let rest = substring(buffer, index, len(buffer))
+    try:
+        return {"error": "", "message": from_json(body), "ok": true, "rest": rest}
+    catch error:
+        return {"error": "invalid_json", "message": none, "ok": false, "rest": rest}
+
+export fn negotiate_position_encoding(params):
+    if params == none or not contains(json(params), "\"positionEncodings\""):
+        return "utf-16"
+    for encoding in params["capabilities"]["general"]["positionEncodings"]:
+        if encoding == "utf-8" or encoding == "utf-16" or encoding == "utf-32":
+            return encoding
+    return "utf-16"
+
+export fn new_state():
+    return {"documents": {}, "exit_requested": false, "position_encoding": "utf-16", "shutdown_requested": false}
+
+export fn exit_code(state):
+    if state["shutdown_requested"]:
+        return 0
+    return 1
+
+export fn accepts_document_version(current, incoming):
+    if current == none:
+        return true
+    if incoming == none:
+        return false
+    return incoming > current
+
+export fn initialize_result(state):
+    return {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix", "source", "source.organizeImports"], "resolveProvider": false}, "completionProvider": {"resolveProvider": false, "triggerCharacters": ["."]}, "definitionProvider": true, "diagnosticProvider": {"interFileDependencies": false, "workspaceDiagnostics": false}, "documentFormattingProvider": true, "documentSymbolProvider": true, "hoverProvider": true, "renameProvider": true, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "textDocumentSync": {"change": 2, "openClose": true}, "workspaceSymbolProvider": true}, "positionEncoding": state["position_encoding"], "serverInfo": {"name": "zepa", "version": "owned-core"}}
+
+# Providers the Rust server implements but this core does not yet.
+export fn unimplemented_methods():
+    return ["textDocument/diagnostic", "textDocument/completion", "textDocument/signatureHelp", "textDocument/hover", "textDocument/definition", "textDocument/rename", "textDocument/codeAction", "textDocument/formatting", "workspace/symbol", "textDocument/documentSymbol"]
+
+export fn is_unimplemented(method):
+    for known in unimplemented_methods():
+        if known == method:
+            return true
+    return false
+
+export fn error_response(id, code, message):
+    return {"error": {"code": code, "message": message}, "id": id, "jsonrpc": "2.0"}
+
+# Returns {state, response, unimplemented}; response is none when the
+# Rust server would send nothing. publishDiagnostics is emitted with an
+# empty set as a placeholder until owned diagnostics land (AUDIT L4);
+# callers must not treat that as "no errors in document".
+export fn handle(state, message):
+    let method = message["method"]
+    let has_id = contains(json(message), "\"id\"")
+    if state["shutdown_requested"] and method != "exit":
+        if has_id:
+            return {"response": error_response(message["id"], -32600, "Server is shutting down"), "state": state, "unimplemented": false}
+        return {"response": none, "state": state, "unimplemented": false}
+    if method == "initialize":
+        let params = none
+        if contains(json(message), "\"params\""):
+            params = message["params"]
+        state["position_encoding"] = negotiate_position_encoding(params)
+        return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": initialize_result(state)}, "state": state, "unimplemented": false}
+    if method == "shutdown":
+        state["shutdown_requested"] = true
+        return {"response": {"id": message["id"], "jsonrpc": "2.0", "result": none}, "state": state, "unimplemented": false}
+    if method == "exit":
+        state["exit_requested"] = true
+        return {"response": none, "state": state, "unimplemented": false}
+    if method == "textDocument/didOpen":
+        let document = message["params"]["textDocument"]
+        let version = none
+        if contains(json(document), "\"version\""):
+            version = document["version"]
+        let text = ""
+        if contains(json(document), "\"text\""):
+            text = document["text"]
+        let documents = state["documents"]
+        documents[document["uri"]] = {"text": text, "version": version}
+        state["documents"] = documents
+        return {"response": publish_diagnostics(document["uri"], version), "state": state, "unimplemented": false}
+    if method == "textDocument/didChange":
+        return handle_did_change(state, message)
+    if method == "textDocument/didClose":
+        let uri = message["params"]["textDocument"]["uri"]
+        let version = none
+        if contains(json(state["documents"]), json(uri)):
+            version = state["documents"][uri]["version"]
+            state["documents"] = remove_key(state["documents"], uri)
+        return {"response": publish_diagnostics(uri, version), "state": state, "unimplemented": false}
+    if is_unimplemented(method):
+        if has_id:
+            return {"response": error_response(message["id"], -32601, "Method not found"), "state": state, "unimplemented": true}
+        return {"response": none, "state": state, "unimplemented": true}
+    if has_id:
+        return {"response": error_response(message["id"], -32601, "Method not found"), "state": state, "unimplemented": false}
+    return {"response": none, "state": state, "unimplemented": false}
+
+export fn publish_diagnostics(uri, version):
+    return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [], "uri": uri, "version": version}}
+
+export fn remove_key(map_value, unwanted):
+    let result = {}
+    for key in keys(map_value):
+        if key != unwanted:
+            result[key] = map_value[key]
+    return result
+
+# ---- Incremental sync (mirrors apply_content_changes) ----
+
+export fn char_width(code, encoding):
+    if encoding == "utf-8":
+        if code < 128:
+            return 1
+        if code < 2048:
+            return 2
+        if code < 65536:
+            return 3
+        return 4
+    if encoding == "utf-16":
+        if code < 65536:
+            return 1
+        return 2
+    return 1
+
+# Char index for an LSP position, or -1 when the line/column is out
+# of range or lands inside a multi-unit character (mid-surrogate in
+# utf-16, mid-codepoint in utf-8): Rust rejects those instead of
+# rounding, and so does this core.
+export fn position_to_offset(text, line, character, encoding):
+    if line < 0 or character < 0:
+        return -1
+    let codes = codepoints(text)
+    let index = 0
+    let current_line = 0
+    while current_line < line:
+        let found = false
+        while index < len(codes):
+            let code = codes[index]
+            index = index + 1
+            if code == 10:
+                found = true
+                break
+        if not found:
+            return -1
+        current_line = current_line + 1
+    let column = 0
+    while index < len(codes):
+        if codes[index] == 10:
+            break
+        if column == character:
+            return index
+        column = column + char_width(codes[index], encoding)
+        if column > character:
+            return -1
+        index = index + 1
+    if column == character:
+        return index
+    return -1
+
+# Apply didChange contentChanges in order. Returns the new text, or
+# none when Rust would reject the batch (empty, over 128 changes,
+# rangeLength without range, invalid or reversed range).
+export fn apply_content_changes(text, changes, encoding):
+    if len(changes) == 0 or len(changes) > 128:
+        return none
+    let result = text
+    for change in changes:
+        let replacement = change["text"]
+        if not contains(json(change), "\"range\""):
+            if contains(json(change), "\"rangeLength\""):
+                return none
+            result = replacement
+        else:
+            let range = change["range"]
+            let start = position_to_offset(result, range["start"]["line"], range["start"]["character"], encoding)
+            let end = position_to_offset(result, range["end"]["line"], range["end"]["character"], encoding)
+            if start < 0 or end < 0 or start > end:
+                return none
+            result = substring(result, 0, start) + replacement + substring(result, end, len(result))
+    return result
+
+export fn handle_did_change(state, message):
+    let document = message["params"]["textDocument"]
+    let uri = document["uri"]
+    let version = none
+    if contains(json(document), "\"version\""):
+        version = document["version"]
+    let changes = message["params"]["contentChanges"]
+    let known = contains(json(state["documents"]), json(uri))
+    let current_version = none
+    let current_text = ""
+    if known:
+        current_version = state["documents"][uri]["version"]
+        current_text = state["documents"][uri]["text"]
+    if not accepts_document_version(current_version, version):
+        return {"response": none, "state": state, "unimplemented": false}
+    if not known:
+        for change in changes:
+            if contains(json(change), "\"range\""):
+                return {"response": none, "state": state, "unimplemented": false}
+    let text = apply_content_changes(current_text, changes, state["position_encoding"])
+    if text == none:
+        return {"response": none, "state": state, "unimplemented": false}
+    let documents = state["documents"]
+    documents[uri] = {"text": text, "version": version}
+    state["documents"] = documents
+    return {"response": publish_diagnostics(uri, version), "state": state, "unimplemented": false}
+
+# ---- Owned stdio server loop ----
+# Uses the stdin_read_line / stdin_read_exact / stdout_write /
+# stdout_flush primitives. Returns the process exit code: 0 after a
+# clean shutdown+exit or clean EOF, 1 on exit without shutdown or a
+# malformed frame. NOTE: the evaluator loop-iteration and output
+# budgets still bound a long-lived server (see BATCH residuals);
+# this loop proves the framing path, it is not yet `zepa lsp`.
+export fn serve_stdio():
+    let state = new_state()
+    while true:
+        let header = ""
+        let saw_header = false
+        while true:
+            let line = stdin_read_line()
+            if line == none:
+                if saw_header:
+                    return 1
+                return 0
+            if line == "":
+                break
+            saw_header = true
+            header = header + line + "\r\n"
+        let length = parse_content_length(header)
+        if length < 0:
+            return 1
+        let body = stdin_read_exact(length)
+        if body == none:
+            return 1
+        let message = none
+        try:
+            message = from_json(body)
+        catch error:
+            return 1
+        let outcome = handle(state, message)
+        state = outcome["state"]
+        if outcome["response"] != none:
+            stdout_write(frame_encode(outcome["response"]))
+            stdout_flush()
+        if state["exit_requested"]:
+            return exit_code(state)

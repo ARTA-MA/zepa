@@ -1,0 +1,27 @@
+# Entry point: split a tea-shop receipt between people.
+#   zepa run main.zp
+#   ZEPA_PEOPLE=4 ZEPA_SERVICE_PCT=5 zepa run main.zp
+use "src/app"
+
+fn parse_non_negative(text, fallback):
+    if len(text) == 0:
+        return fallback
+    let value = 0
+    for i in range(len(text)):
+        if contains("0123456789", char_at(text, i)) == false:
+            return fallback
+        value = value * 10 + codepoints(char_at(text, i))[0] - 48
+    return value
+
+let people = parse_non_negative(env_get("ZEPA_PEOPLE", "3"), 3)
+let service_pct = parse_non_negative(env_get("ZEPA_SERVICE_PCT", "10"), 10)
+
+let items = [
+    {"name": "tea", "price": 800, "qty": 3},
+    {"name": "mohinga", "price": 2500, "qty": 2},
+    {"name": "samosa", "price": 700, "qty": 4}
+]
+
+let result = split_bill(items, people, service_pct)
+say json(result)
+say render(result)

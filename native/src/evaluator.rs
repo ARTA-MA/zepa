@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
@@ -1375,10 +1375,71 @@ fn direct_io_builtin(name: &str, args: &[Value]) -> Result<Option<Value>, String
     direct_io_builtin_with_context(name, args, None)
 }
 
+// ---- stdio primitives (owned-LSP blocker L1) ----
+// `stdin_read_line()` -> text without the trailing newline, or none at
+// end of input. `stdin_read_exact(n)` -> text of exactly n UTF-8 bytes
+// (the LSP Content-Length unit), none at end of input before any byte,
+// an error on a partial read. `stdout_write(text)` writes raw bytes
+// with no added newline and returns the byte count; `stdout_flush()`
+// flushes. All four are capability-gated like filesystem access
+// (disabled in untrusted/browser mode) and bounded to 8 MiB per call.
+// Reads go through the process stdin lock on every call, so line and
+// exact reads share one buffer and never lose buffered bytes.
+const MAX_STDIO_BYTES: usize = 8 * 1024 * 1024;
+
+fn stdin_read_line_from<R: BufRead>(reader: &mut R) -> Result<Option<String>, String> {
+    let mut bytes = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(MAX_STDIO_BYTES as u64 + 2)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|error| format!("stdin_read_line failed: {error}"))?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if bytes.len() > MAX_STDIO_BYTES + 1 {
+        return Err(format!(
+            "stdin_read_line exceeds the {MAX_STDIO_BYTES} byte limit"
+        ));
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "stdin_read_line input is not valid UTF-8".to_string())
+}
+
+fn stdin_read_exact_from<R: Read>(reader: &mut R, count: usize) -> Result<Option<String>, String> {
+    let mut bytes = vec![0u8; count];
+    let mut filled = 0usize;
+    while filled < count {
+        match reader.read(&mut bytes[filled..]) {
+            Ok(0) => {
+                if filled == 0 {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "stdin_read_exact reached end of input after {filled} of {count} bytes"
+                ));
+            }
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(format!("stdin_read_exact failed: {error}")),
+        }
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "stdin_read_exact input is not valid UTF-8".to_string())
+}
+
 fn direct_io_builtin_with_context(
     name: &str,
     args: &[Value],
-    context: Option<&ExecutionContext>,
+    mut context: Option<&mut ExecutionContext>,
 ) -> Result<Option<Value>, String> {
     if matches!(
         name,
@@ -1393,9 +1454,96 @@ fn direct_io_builtin_with_context(
     ) {
         require_capability("filesystem access")?;
     }
+    if matches!(
+        name,
+        "stdin_read_line" | "stdin_read_exact" | "stdout_write" | "stdout_flush"
+    ) {
+        require_capability("stdio access")?;
+    }
     match name {
-        "web_static" => Ok(Some(web_static_with_context(args, context)?)),
-        "web_static_spa" => Ok(Some(web_static_spa_with_context(args, context)?)),
+        "stdin_read_line" => {
+            if !args.is_empty() {
+                return Err(format!(
+                    "stdin_read_line expects 0 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let stdin = std::io::stdin();
+            let mut lock = stdin.lock();
+            Ok(Some(match stdin_read_line_from(&mut lock)? {
+                Some(line) => Value::Text(line),
+                None => Value::None,
+            }))
+        }
+        "stdin_read_exact" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "stdin_read_exact expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Number(count) = args[0] else {
+                return Err("stdin_read_exact expects a byte count".into());
+            };
+            if count < 0 || count as usize > MAX_STDIO_BYTES {
+                return Err(format!(
+                    "stdin_read_exact byte count must be between 0 and {MAX_STDIO_BYTES}"
+                ));
+            }
+            let stdin = std::io::stdin();
+            let mut lock = stdin.lock();
+            Ok(Some(
+                match stdin_read_exact_from(&mut lock, count as usize)? {
+                    Some(text) => Value::Text(text),
+                    None => Value::None,
+                },
+            ))
+        }
+        "stdout_write" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "stdout_write expects 1 argument, got {}",
+                    args.len()
+                ));
+            }
+            let Value::Text(text) = &args[0] else {
+                return Err("stdout_write expects text".into());
+            };
+            if text.len() > MAX_STDIO_BYTES {
+                return Err(format!(
+                    "stdout_write exceeds the {MAX_STDIO_BYTES} byte limit"
+                ));
+            }
+            let written = match context.as_deref_mut() {
+                Some(context) => context.state_mut().emit_raw(text)?,
+                None => {
+                    let stdout = std::io::stdout();
+                    let mut lock = stdout.lock();
+                    lock.write_all(text.as_bytes())
+                        .map_err(|error| format!("stdout_write failed: {error}"))?;
+                    text.len()
+                }
+            };
+            Ok(Some(Value::Number(written as i64)))
+        }
+        "stdout_flush" => {
+            if !args.is_empty() {
+                return Err(format!(
+                    "stdout_flush expects 0 arguments, got {}",
+                    args.len()
+                ));
+            }
+            match context.as_deref_mut() {
+                Some(context) => context.state_mut().flush_output()?,
+                None => std::io::stdout()
+                    .lock()
+                    .flush()
+                    .map_err(|error| format!("stdout_flush failed: {error}"))?,
+            }
+            Ok(Some(Value::None))
+        }
+        "web_static" => Ok(Some(web_static_with_context(args, context.as_deref())?)),
+        "web_static_spa" => Ok(Some(web_static_spa_with_context(args, context.as_deref())?)),
         "file_metadata" => {
             if args.len() != 1 {
                 return Err(format!(
@@ -1406,7 +1554,10 @@ fn direct_io_builtin_with_context(
             let Value::Text(path) = &args[0] else {
                 return Err("file_metadata expects a text path".into());
             };
-            Ok(Some(file_metadata_with_context(Path::new(path), context)?))
+            Ok(Some(file_metadata_with_context(
+                Path::new(path),
+                context.as_deref(),
+            )?))
         }
         "atomic_write" => {
             if args.len() != 2 {
@@ -1418,7 +1569,7 @@ fn direct_io_builtin_with_context(
             let (Value::Text(path), Value::Text(content)) = (&args[0], &args[1]) else {
                 return Err("atomic_write expects text path and content".into());
             };
-            atomic_write_with_context(Path::new(path), content, context)?;
+            atomic_write_with_context(Path::new(path), content, context.as_deref())?;
             Ok(Some(Value::None))
         }
         "read_text" => {
@@ -1429,7 +1580,7 @@ fn direct_io_builtin_with_context(
                 return Err("read_text expects a text path".into());
             };
             Ok(Some(Value::Text(read_limited_text(
-                &confined_path(Path::new(path), "read_text", context)?,
+                &confined_path(Path::new(path), "read_text", context.as_deref())?,
                 "read_text",
             )?)))
         }
@@ -1444,7 +1595,7 @@ fn direct_io_builtin_with_context(
                 return Err("write_text expects text path and content".into());
             };
             write_limited_text(
-                &confined_path(Path::new(path), "write_text", context)?,
+                &confined_path(Path::new(path), "write_text", context.as_deref())?,
                 content,
                 "write_text",
             )?;
@@ -1459,7 +1610,7 @@ fn direct_io_builtin_with_context(
             };
             Ok(Some(Value::List(collect_bounded_values(
                 read_limited_text(
-                    &confined_path(Path::new(path), "read_lines", context)?,
+                    &confined_path(Path::new(path), "read_lines", context.as_deref())?,
                     "read_lines",
                 )?
                 .lines()
@@ -1498,7 +1649,7 @@ fn direct_io_builtin_with_context(
                 output.push_str(line);
             }
             write_limited_text(
-                &confined_path(Path::new(path), "write_lines", context)?,
+                &confined_path(Path::new(path), "write_lines", context.as_deref())?,
                 &output,
                 "write_lines",
             )?;
@@ -3396,19 +3547,19 @@ fn http_request(args: &[Value]) -> Result<Value, String> {
 pub(crate) fn direct_external_builtin_with_context(
     name: &str,
     args: &[Value],
-    context: Option<&ExecutionContext>,
+    mut context: Option<&mut ExecutionContext>,
 ) -> Result<Option<Value>, String> {
-    if let Some(value) = direct_io_builtin_with_context(name, args, context)? {
+    if let Some(value) = direct_io_builtin_with_context(name, args, context.as_deref_mut())? {
         return Ok(Some(value));
     }
-    if let Some(value) = direct_system_builtin_with_context(name, args, context)? {
+    if let Some(value) = direct_system_builtin_with_context(name, args, context.as_deref())? {
         return Ok(Some(value));
     }
     if crate::stdlib_db::is_db_builtin(name) {
         // Guest SQLite is a host capability like filesystem access:
         // ZEPA_UNTRUSTED=1 and the no-host build deny it fail-closed.
         require_capability("database access")?;
-        return crate::stdlib_db::direct_db_builtin(name, args, context).map(Some);
+        return crate::stdlib_db::direct_db_builtin(name, args, context.as_deref()).map(Some);
     }
     match name {
         "url_parse" => {
@@ -4178,7 +4329,7 @@ fn ast_expression_with_context_inner(
         Expr::Propagate(_) => {
             Err("? propagation must be used as a complete statement expression".into())
         }
-        Expr::Call { callee, args } => {
+        Expr::Call { callee, args, .. } => {
             let values = args
                 .iter()
                 .map(|arg| match arg {
@@ -4234,16 +4385,18 @@ fn ast_expression_with_context_inner(
                     )? {
                         Ok(value)
                     } else if let Some(value) =
-                        direct_io_builtin_with_context(name, &positional, Some(context))?
+                        direct_io_builtin_with_context(name, &positional, Some(&mut *context))?
                     {
                         charge_ast_cloned_value(value, context)
                     } else if let Some(value) =
                         direct_system_builtin_with_context(name, &positional, Some(context))?
                     {
                         charge_ast_cloned_value(value, context)
-                    } else if let Some(value) =
-                        direct_external_builtin_with_context(name, &positional, Some(context))?
-                    {
+                    } else if let Some(value) = direct_external_builtin_with_context(
+                        name,
+                        &positional,
+                        Some(&mut *context),
+                    )? {
                         charge_ast_cloned_value(value, context)
                     } else {
                         Err(format!("undefined function: {name}"))
@@ -8696,12 +8849,12 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
         super::enter_workspace(&mut second, &second_root).expect("second root should be accepted");
         let args = [Value::Text("marker.txt".into())];
         assert_eq!(
-            super::direct_io_builtin_with_context("read_text", &args, Some(&first))
+            super::direct_io_builtin_with_context("read_text", &args, Some(&mut first))
                 .expect("first read"),
             Some(Value::Text("first".into()))
         );
         assert_eq!(
-            super::direct_io_builtin_with_context("read_text", &args, Some(&second))
+            super::direct_io_builtin_with_context("read_text", &args, Some(&mut second))
                 .expect("second read"),
             Some(Value::Text("second".into()))
         );
@@ -9157,14 +9310,14 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
                 Value::Text("../zepa-line-io-escape.txt".into()),
                 Value::List(vec![Value::Text("blocked".into())]),
             ],
-            Some(&context),
+            Some(&mut context),
         )
         .expect_err("write_lines traversal must fail");
         assert!(write_error.contains("write_lines failed: path escapes the workspace"));
         let read_error = super::direct_io_builtin_with_context(
             "read_lines",
             &[Value::Text("../zepa-line-io-secret.txt".into())],
-            Some(&context),
+            Some(&mut context),
         )
         .expect_err("read_lines traversal must fail");
         assert!(read_error.contains("read_lines failed: path escapes the workspace"));
@@ -9213,6 +9366,50 @@ let routes = [{"method": "GET", "path": "/", "handler": "home"}, {"method": "GET
             &[Value::Text("https://example.com:443/path".into())]
         )
         .is_ok());
+    }
+
+    #[test]
+    fn stdio_primitives_frame_lsp_messages() {
+        use std::io::Cursor;
+        // Header lines then an exact-byte body, sharing one buffer:
+        // the LSP framing pattern, including a non-ASCII body whose
+        // byte length differs from its char count.
+        let body = "{\"method\":\"héllo\"}";
+        let wire = format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let mut reader = Cursor::new(wire.into_bytes());
+        assert_eq!(
+            super::stdin_read_line_from(&mut reader).unwrap(),
+            Some(format!("Content-Length: {}", body.len()))
+        );
+        assert_eq!(
+            super::stdin_read_line_from(&mut reader).unwrap(),
+            Some(String::new())
+        );
+        assert_eq!(
+            super::stdin_read_exact_from(&mut reader, body.len()).unwrap(),
+            Some(body.to_string())
+        );
+        // Clean EOF is none for both reads; a partial exact read errors.
+        assert_eq!(super::stdin_read_line_from(&mut reader).unwrap(), None);
+        assert_eq!(super::stdin_read_exact_from(&mut reader, 4).unwrap(), None);
+        let mut partial = Cursor::new(b"ab".to_vec());
+        let error = super::stdin_read_exact_from(&mut partial, 4).unwrap_err();
+        assert!(error.contains("after 2 of 4 bytes"), "{error}");
+        // Invalid UTF-8 fails closed instead of lossy-decoding.
+        let mut invalid = Cursor::new(vec![0xff, b'\n']);
+        assert!(super::stdin_read_line_from(&mut invalid).is_err());
+        let mut invalid = Cursor::new(vec![0xff]);
+        assert!(super::stdin_read_exact_from(&mut invalid, 1).is_err());
+        // Argument validation happens before any I/O.
+        assert!(direct_io_builtin("stdin_read_exact", &[Value::Number(-1)]).is_err());
+        assert!(direct_io_builtin(
+            "stdin_read_exact",
+            &[Value::Number(super::MAX_STDIO_BYTES as i64 + 1)]
+        )
+        .is_err());
+        assert!(direct_io_builtin("stdin_read_line", &[Value::Number(1)]).is_err());
+        assert!(direct_io_builtin("stdout_write", &[Value::Number(1)]).is_err());
+        assert!(direct_io_builtin("stdout_flush", &[Value::Number(1)]).is_err());
     }
 
     #[test]

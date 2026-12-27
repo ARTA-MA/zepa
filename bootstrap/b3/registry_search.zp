@@ -1,0 +1,139 @@
+# Owned registry search/info candidate (pure Zepa, no I/O).
+# Mirrors the pure selection functions in native/src/registry.rs
+# (find_package, latest_non_yanked_by_name, search_registry_index,
+# registry_package_versions, latest_registry_package), which
+# bootstrap/b3/package.zp does not cover: it has no yanked, official,
+# keyword or description fields and its resolver is greedy.
+# Index entries are maps; optional fields may be absent.
+
+import "package.zp"
+
+export fn entry_yanked(entry):
+    if contains(json(entry), "\"yanked\""):
+        return entry["yanked"]
+    return false
+
+export fn entry_official(entry):
+    if contains(json(entry), "\"official\""):
+        return entry["official"]
+    return false
+
+export fn entry_text(entry, field):
+    if contains(json(entry), "\"" + field + "\""):
+        return entry[field]
+    return ""
+
+export fn find_package(index, name, version):
+    let yanked_seen = false
+    for entry in index:
+        if entry["name"] == name and entry["version"] == version:
+            if entry_yanked(entry):
+                yanked_seen = true
+            else:
+                return {"error": "", "ok": true, "package": entry}
+    if yanked_seen:
+        return {"error": "registry package is yanked: " + name + " " + version, "ok": false, "package": none}
+    return {"error": "registry package not found: " + name + " " + version, "ok": false, "package": none}
+
+# Latest non-yanked entry per name, as a list sorted by name.
+export fn latest_non_yanked(index):
+    let best = {}
+    for entry in index:
+        if not entry_yanked(entry):
+            let name = entry["name"]
+            if not contains(json(best), "\"" + name + "\""):
+                best[name] = entry
+            else:
+                let comparison = semver_compare_versions(entry["version"], best[name]["version"])
+                if comparison["ok"] and comparison["order"] > 0:
+                    best[name] = entry
+    let result = []
+    for name in sort(keys(best)):
+        result = append(result, best[name])
+    return result
+
+export fn latest_package(index, name):
+    for entry in latest_non_yanked(index):
+        if entry["name"] == name:
+            return entry
+    return none
+
+# All versions of one name, newest first, yanked included.
+export fn package_versions(index, name):
+    let versions = []
+    for entry in index:
+        if entry["name"] == name:
+            versions = append(versions, entry)
+    let sorted = []
+    for entry in versions:
+        let placed = []
+        let inserted = false
+        for existing in sorted:
+            if not inserted:
+                let comparison = semver_compare_versions(entry["version"], existing["version"])
+                if comparison["ok"] and comparison["order"] > 0:
+                    placed = append(placed, entry)
+                    inserted = true
+            placed = append(placed, existing)
+        if not inserted:
+            placed = append(placed, entry)
+        sorted = placed
+    return sorted
+
+export fn search_rank(entry, query):
+    if query == "" or lower(entry["name"]) == query:
+        return 0
+    if contains(lower(entry["name"]), query):
+        return 1
+    if contains(json(entry), "\"keywords\""):
+        for keyword in entry["keywords"]:
+            if contains(lower(keyword), query):
+                return 2
+    if contains(lower(entry_text(entry, "description")), query):
+        return 3
+    return -1
+
+# Ranking matches Rust: official first, then rank, then name.
+export fn search_index(index, query):
+    let normalized = lower(trim(query))
+    let hits = []
+    for entry in latest_non_yanked(index):
+        let rank = search_rank(entry, normalized)
+        if rank >= 0:
+            hits = append(hits, {"entry": entry, "official": entry_official(entry), "rank": rank})
+    let sorted = []
+    for hit in hits:
+        let placed = []
+        let inserted = false
+        for existing in sorted:
+            if not inserted and hit_before(hit, existing):
+                placed = append(placed, hit)
+                inserted = true
+            placed = append(placed, existing)
+        if not inserted:
+            placed = append(placed, hit)
+        sorted = placed
+    let result = []
+    for hit in sorted:
+        result = append(result, hit["entry"])
+    return result
+
+export fn hit_before(left, right):
+    if left["official"] and not right["official"]:
+        return true
+    if right["official"] and not left["official"]:
+        return false
+    if left["rank"] != right["rank"]:
+        return left["rank"] < right["rank"]
+    return text_before(left["entry"]["name"], right["entry"]["name"])
+
+# Zepa has no text ordering comparison; compare codepoints.
+export fn text_before(left, right):
+    let left_codes = codepoints(left)
+    let right_codes = codepoints(right)
+    let index = 0
+    while index < len(left_codes) and index < len(right_codes):
+        if left_codes[index] != right_codes[index]:
+            return left_codes[index] < right_codes[index]
+        index = index + 1
+    return len(left_codes) < len(right_codes)

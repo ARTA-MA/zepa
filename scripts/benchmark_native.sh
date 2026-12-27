@@ -126,8 +126,24 @@ module app.util
 ZEPA
 
 BIN="$NATIVE_DIR/target/release/zepa"
-if [[ ! -x "$BIN" ]]; then
+if [[ ! -x "$BIN" && -x "$BIN.exe" ]]; then
+  BIN="$BIN.exe"
+fi
+# Never benchmark a stale binary silently: provenance records HEAD, so the
+# binary must be built from this tree. Cargo is incremental when unchanged.
+# ZEPA_BENCH_SKIP_BUILD=1 is the explicit opt-out (recorded in provenance).
+BUILD_MODE=rebuilt-locked
+if [[ "${ZEPA_BENCH_SKIP_BUILD:-0}" == "1" ]]; then
+  BUILD_MODE=skip-build-opt-out
+  if [[ ! -x "$BIN" ]]; then
+    printf 'ZEPA_BENCH_SKIP_BUILD=1 but no binary at %s\n' "$BIN" >&2
+    exit 2
+  fi
+else
   cargo build --manifest-path "$NATIVE_DIR/Cargo.toml" --release --locked
+  if [[ ! -x "$BIN" && -x "$BIN.exe" ]]; then
+    BIN="$BIN.exe"
+  fi
 fi
 
 sha256_file() {
@@ -188,6 +204,7 @@ write_provenance() {
     printf 'binary\t%s\n' "$BIN"
     printf 'binary_sha256\t%s\n' "$binary_sha256"
     printf 'benchmark_script_sha256\t%s\n' "$benchmark_script_sha256"
+    printf 'build_mode\t%s\n' "$BUILD_MODE"
     printf 'repeats\t%s\n' "$REPEATS"
     printf 'warmups\t%s\n' "$WARMUPS"
     printf 'suites\tloops,calls,closures,allocations,json,async,imports\n'
@@ -210,7 +227,31 @@ run_fixture() {
   fi
 }
 
+expected_output() {
+  case "$1" in
+    loops) printf '49995000' ;;
+    calls) printf '2664667000' ;;
+    closures) printf '2001000' ;;
+    allocations) printf '10000' ;;
+    json) printf '1000' ;;
+    async) printf '7' ;;
+    imports) printf '' ;;
+  esac
+}
+
 for fixture in loops calls closures allocations json async imports; do
+  # Correctness gate: a fast-but-wrong (or silently failing) fixture must
+  # not produce a timing row. Imports is check-only (empty stdout).
+  if [[ "$fixture" == "imports" ]]; then
+    run_fixture "$fixture"
+  else
+    actual=$("$BIN" run "$WORK_DIR/$fixture.zp")
+    if [[ "$actual" != "$(expected_output "$fixture")" ]]; then
+      printf 'benchmark %s output mismatch: expected %s, got %s\n' \
+        "$fixture" "$(expected_output "$fixture")" "$actual" >&2
+      exit 1
+    fi
+  fi
   for _ in $(seq 1 "$WARMUPS"); do
     run_fixture "$fixture"
   done

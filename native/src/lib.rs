@@ -1204,9 +1204,11 @@ impl<'a> ExprParser<'a> {
                     direct_builtin_with_context(&n, args.clone(), Some(&mut *self.context))?
                 {
                     value
-                } else if let Some(value) =
-                    evaluator::direct_external_builtin_with_context(&n, &args, Some(self.context))?
-                {
+                } else if let Some(value) = evaluator::direct_external_builtin_with_context(
+                    &n,
+                    &args,
+                    Some(&mut *self.context),
+                )? {
                     value
                 } else if let Some(Value::Callable(function)) = self.vars.get(&n) {
                     call_function_with_context(function, args, self.funcs, self.context)?
@@ -1483,6 +1485,17 @@ mod run_source_tests {
         )
         .expect("nested while/else break must run");
         assert_eq!(output, "1\n");
+    }
+
+    #[test]
+    fn explicit_generic_call_runs_like_plain_call() {
+        // Owned-parser parity (type_args): the Rust reference
+        // previously parsed `identity<number>(42)` as comparisons.
+        let output = run_source(
+            "fn identity<T>(value: T) -> T:\n    return value\nsay identity<number>(42)\nsay identity<text>(\"hi\")\n",
+        )
+        .expect("explicit generic call must run");
+        assert_eq!(output, "42\nhi\n");
     }
 
     #[test]

@@ -27,8 +27,11 @@
 # result exit_code to a native process exit belongs to seed
 # production (sub-step (c)).
 #
-# Bounds, declared: the seed frontend slice does not cover classes /
-# try / methods. Result
+# M2: run fails closed on seed_diagnose_source diagnostics
+# (syntax_error:<line>:<message>) instead of silently miscompiling
+# malformed source; runner_check_* exposes the same diagnostics
+# without executing. Bounds, declared: the seed frontend slice is
+# not the full Rust frontend. Result
 # maps carry an exit_code (0 ok, 1 error) for the eventual native
 # entry; this module cannot set the host process exit code. B4 is
 # NOT certified by this increment.
@@ -82,8 +85,11 @@ export fn runner_run_resolved(source, seen, argv):
     let resolved = runner_resolve_imports(source, seen)
     if resolved["error"] != none:
         return runner_result("error", [], resolved["error"], 1)
-    let program = seed_compile_program(resolved["source"])
-    let state = vm_run_with_argv(program, argv)
+    let checked = seed_compile_program_checked(resolved["source"])
+    if not checked["ok"]:
+        let first_diag = checked["diagnostics"][0]
+        return runner_result("error", [], "syntax_error:" + str(first_diag["line"]) + ":" + first_diag["message"], 1)
+    let state = vm_run_with_argv(checked["program"], argv)
     if state["error"] != none:
         return runner_result("error", state["output"], state["error"], 1)
     let guest_exit = vm_exit_code(state)
@@ -111,6 +117,104 @@ export fn runner_print_output(result):
     for value in result["output"]:
         say vm_to_text(value)
     return result["exit_code"]
+
+
+# M2/M3 (self-host roadmap): check without executing, plus the exact
+# Rust fmt/lint surface (format_source is tab -> 4 spaces, trim line
+# ends, final newline per line; lint_source is tab / trailing
+# whitespace / >120 rules). Check scope is the seed frontend slice
+# only, labelled as such by callers; it is not project/type parity.
+# Line numbers in diagnostics refer to the import-inlined source.
+
+export fn runner_check_resolved(source, seen):
+    let resolved = runner_resolve_imports(source, seen)
+    if resolved["error"] != none:
+        let import_diag = {"code": "ZEPA-SYNTAX-001", "column": 0, "line": 0, "message": resolved["error"]}
+        return {"diagnostics": [import_diag], "error": resolved["error"], "exit_code": 1, "ok": false, "status": "error"}
+    let diagnostics = seed_diagnose_source(resolved["source"])
+    if len(diagnostics) > 0:
+        let first = diagnostics[0]
+        return {"diagnostics": diagnostics, "error": "syntax_error:" + str(first["line"]) + ":" + first["message"], "exit_code": 1, "ok": false, "status": "error"}
+    return {"diagnostics": diagnostics, "error": none, "exit_code": 0, "ok": true, "status": "ok"}
+
+export fn runner_check_source(source):
+    return runner_check_resolved(source, [])
+
+export fn runner_check_file(path):
+    if not exists(path):
+        let missing_diag = {"code": "ZEPA-SYNTAX-001", "column": 0, "line": 0, "message": "file_not_found:" + path}
+        return {"diagnostics": [missing_diag], "error": "file_not_found:" + path, "exit_code": 1, "ok": false, "status": "error"}
+    return runner_check_resolved(read_text(path), [path])
+
+export fn runner_raw_lines(source):
+    let lines = []
+    let start = 0
+    let n = len(source)
+    let i = 0
+    while true:
+        if i >= n:
+            break
+        if char_at(source, i) == "\n":
+            lines = append(lines, substring(source, start, i))
+            start = i + 1
+        i = i + 1
+    if start < n:
+        lines = append(lines, substring(source, start, n))
+    return lines
+
+export fn runner_format_line(line):
+    let expanded = ""
+    let i = 0
+    while true:
+        if i >= len(line):
+            break
+        let ch = char_at(line, i)
+        if ch == "\t":
+            expanded = expanded + "    "
+        else:
+            expanded = expanded + ch
+        i = i + 1
+    let end = len(expanded)
+    while true:
+        if end <= 0:
+            break
+        let last = char_at(expanded, end - 1)
+        if last == " " or last == "\t" or last == "\r":
+            end = end - 1
+        else:
+            break
+    return substring(expanded, 0, end)
+
+export fn runner_format_source(source):
+    let formatted = ""
+    for line in runner_raw_lines(source):
+        formatted = formatted + runner_format_line(line) + "\n"
+    return formatted
+
+export fn runner_lint_source(source):
+    let issues = []
+    let number = 0
+    for line in runner_raw_lines(source):
+        number = number + 1
+        let clean = line
+        if ends_with(clean, "\r"):
+            clean = substring(clean, 0, len(clean) - 1)
+        if contains(clean, "\t"):
+            issues = append(issues, {"code": "ZEPA-STYLE-001", "column": seed_lowering_index_of(clean, "\t", 0) + 1, "line": number, "message": "line " + str(number) + ": tabs are not allowed; use spaces"})
+        let trimmed_end = len(clean)
+        while true:
+            if trimmed_end <= 0:
+                break
+            let last = char_at(clean, trimmed_end - 1)
+            if last == " " or last == "\t" or last == "\r":
+                trimmed_end = trimmed_end - 1
+            else:
+                break
+        if trimmed_end != len(clean):
+            issues = append(issues, {"code": "ZEPA-STYLE-002", "column": trimmed_end + 1, "line": number, "message": "line " + str(number) + ": trailing whitespace"})
+        if len(clean) > 120:
+            issues = append(issues, {"code": "ZEPA-STYLE-003", "column": 121, "line": number, "message": "line " + str(number) + ": line exceeds 120 characters"})
+    return issues
 
 export fn runner_entry_ownership():
     return {"complete_language": false, "components": [{"owner": "zepa", "source": "bootstrap/b4/runner_entry.zp", "stage": "runner_entry_argv", "status": "zepa_owned"}], "native_independent": false, "owner": "zepa", "reference_owner": "rust", "schema_version": 1, "status": "zepa_owned_runner_entry_r3"}

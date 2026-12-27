@@ -144,6 +144,14 @@ _BUILTIN_SPECS = {
     "len": (1, "len_value(bi_args[0])"),
     "map_get": (2, "map_get_builtin(bi_args[0], bi_args[1])"),
     "map_set": (3, "map_set_builtin(bi_args[0], bi_args[1], bi_args[2])"),
+    # SQLite db_* (mega-10 gate 38): seed VM already dispatched these to
+    # the host; both C backends rejected them unknown_function. Runtime
+    # is emitted only for programs that call db_* (see emit_c), and
+    # compile_c then links the system libsqlite3.
+    "db_open": (1, "zepa_db_open(bi_args[0])"),
+    "db_exec": (3, "zepa_db_exec(bi_args[0], bi_args[1], bi_args[2])"),
+    "db_query": (3, "zepa_db_query(bi_args[0], bi_args[1], bi_args[2])"),
+    "db_close": (1, "zepa_db_close(bi_args[0])"),
 }
 
 
@@ -318,6 +326,271 @@ def build_native_binary_from_bytecode_file(bytecode_path, out_prefix, compiler=N
         return build_native_binary_from_bytecode(
             json.load(handle), out_prefix, compiler=compiler)
 
+
+
+_DB_BUILTINS = frozenset(("db_open", "db_exec", "db_query", "db_close"))
+
+def _emit_db_runtime(lines):
+    """Append the db_* SQLite runtime (only for db-using programs)."""
+    lines.append("typedef value *zepa_db_value;")
+    lines.append("static int zdb_is_text(zepa_db_value v) { return v->kind == VK_STR; }")
+    lines.append("static const char *zdb_text(zepa_db_value v) { return v->str ? v->str : \"\"; }")
+    lines.append("static int zdb_is_list(zepa_db_value v) { return v->kind == VK_LIST; }")
+    lines.append("static int zdb_list_len(zepa_db_value v) { return v->count; }")
+    lines.append("static zepa_db_value zdb_list_get(zepa_db_value v, int i) { return v->items[i]; }")
+    lines.append("static int zdb_is_none(zepa_db_value v) { return v->kind == VK_NONE; }")
+    lines.append("static int zdb_is_bool(zepa_db_value v) { return v->kind == VK_BOOL; }")
+    lines.append("static int zdb_bool_value(zepa_db_value v) { return v->str && strcmp(v->str, \"true\") == 0; }")
+    lines.append("static int zdb_is_number(zepa_db_value v) { return v->kind == VK_NUM; }")
+    lines.append("static long zdb_number_value(zepa_db_value v) { return atol(v->str ? v->str : \"0\"); }")
+    lines.append("static long zdb_handle_number(zepa_db_value v) { return v->kind == VK_NUM ? atol(v->str ? v->str : \"0\") : 0; }")
+    lines.append("static zepa_db_value zdb_from_handle(long h) { char buf[32]; snprintf(buf, sizeof(buf), \"%ld\", h); return vnum(buf); }")
+    lines.append("static zepa_db_value zdb_from_number(long n) { char buf[32]; snprintf(buf, sizeof(buf), \"%ld\", n); return vnum(buf); }")
+    lines.append("static zepa_db_value zdb_from_bool(int b) { return vbool(b); }")
+    lines.append("static zepa_db_value zdb_from_text(const char *s) { return vstr(s); }")
+    lines.append("static zepa_db_value zdb_none_value(void) { return vnone(); }")
+    lines.append("static zepa_db_value zdb_make_list(void) { return vlist(); }")
+    lines.append("static void zdb_list_push(zepa_db_value list, zepa_db_value item) { list_push(list, item); }")
+    lines.append("static zepa_db_value zdb_make_map(void) { return vmap(); }")
+    lines.append("static void zdb_map_put(zepa_db_value map, const char *key, zepa_db_value val) { map_set(map, key, val); }")
+    lines.append("/* db_* SQLite linkage (mega-10 gate 38): emitted only when the program")
+    lines.append("   calls a db_* builtin, so non-db binaries gain no sqlite dependency.")
+    lines.append("   The sqlite3 C API is declared here (opaque handles) instead of")
+    lines.append("   including <sqlite3.h>, which many toolchains lack; linking uses the")
+    lines.append("   system libsqlite3 (-lsqlite3, added by compile_c when it sees this")
+    lines.append("   marker: ZEPA_DB_SQLITE_LINK). Semantics mirror native stdlib_db.rs:")
+    lines.append("   opaque never-reused handles (max 8 open), :memory: or a relative")
+    lines.append("   .db/.sqlite/.sqlite3 path with no .. component (native binary: cwd")
+    lines.append("   confinement, no workspace/capability gate -- documented divergence),")
+    lines.append("   one statement per call, positional ? params only (none/number/bool/")
+    lines.append("   text), db_query read-only only, db_exec no-row statements only,")
+    lines.append("   REAL/BLOB/duplicate-column errors, authorizer denying ATTACH/DETACH,")
+    lines.append("   vtable create/drop, readfile/writefile/load_extension and pragmas")
+    lines.append("   outside the read-only introspection allowlist, host pragmas and the")
+    lines.append("   same size bounds as the Rust reference. Errors are catchable via")
+    lines.append("   zepa_fail. */")
+    lines.append("typedef struct sqlite3 sqlite3;")
+    lines.append("typedef struct sqlite3_stmt sqlite3_stmt;")
+    lines.append("int sqlite3_open_v2(const char *, sqlite3 **, int, const char *);")
+    lines.append("int sqlite3_close(sqlite3 *);")
+    lines.append("int sqlite3_prepare_v2(sqlite3 *, const char *, int, sqlite3_stmt **, const char **);")
+    lines.append("int sqlite3_step(sqlite3_stmt *);")
+    lines.append("int sqlite3_finalize(sqlite3_stmt *);")
+    lines.append("int sqlite3_column_count(sqlite3_stmt *);")
+    lines.append("const char *sqlite3_column_name(sqlite3_stmt *, int);")
+    lines.append("int sqlite3_column_type(sqlite3_stmt *, int);")
+    lines.append("long long sqlite3_column_int64(sqlite3_stmt *, int);")
+    lines.append("const unsigned char *sqlite3_column_text(sqlite3_stmt *, int);")
+    lines.append("int sqlite3_column_bytes(sqlite3_stmt *, int);")
+    lines.append("int sqlite3_bind_parameter_count(sqlite3_stmt *);")
+    lines.append("const char *sqlite3_bind_parameter_name(sqlite3_stmt *, int);")
+    lines.append("int sqlite3_bind_null(sqlite3_stmt *, int);")
+    lines.append("int sqlite3_bind_int64(sqlite3_stmt *, int, long long);")
+    lines.append("int sqlite3_bind_text(sqlite3_stmt *, int, const char *, int, void (*)(void *));")
+    lines.append("int sqlite3_stmt_readonly(sqlite3_stmt *);")
+    lines.append("int sqlite3_changes(sqlite3 *);")
+    lines.append("long long sqlite3_last_insert_rowid(sqlite3 *);")
+    lines.append("const char *sqlite3_errmsg(sqlite3 *);")
+    lines.append("int sqlite3_busy_timeout(sqlite3 *, int);")
+    lines.append("int sqlite3_set_authorizer(sqlite3 *, int (*)(void *, int, const char *, const char *, const char *, const char *), void *);")
+    lines.append("void sqlite3_progress_handler(sqlite3 *, int, int (*)(void *), void *);")
+    lines.append("#define ZDB_OK 0")
+    lines.append("#define ZDB_ROW 100")
+    lines.append("#define ZDB_DONE 101")
+    lines.append("#define ZDB_MAX_OPEN 8")
+    lines.append("static sqlite3 *zdb_conns[64];")
+    lines.append("static long zdb_next_handle = 0;")
+    lines.append("static int zdb_open_count = 0;")
+    lines.append("static char zdb_errbuf[512];")
+    lines.append("static void zdb_fail(const char *name, const char *detail) {")
+    lines.append("  snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s failed: %s\", name, detail ? detail : \"sqlite error\");")
+    lines.append("  zepa_fail(zdb_errbuf);")
+    lines.append("}")
+    lines.append("static int zdb_ieq(const char *a, const char *b) {")
+    lines.append("  if (a == NULL || b == NULL) return 0;")
+    lines.append("  while (*a && *b) { char ca = *a, cb = *b; if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32); if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32); if (ca != cb) return 0; a++; b++; }")
+    lines.append("  return *a == *b;")
+    lines.append("}")
+    lines.append("static int zdb_authorize(void *unused, int action, const char *arg1, const char *arg2, const char *db_name, const char *trigger) {")
+    lines.append("  (void)unused; (void)db_name; (void)trigger;")
+    lines.append("  if (action == 24 || action == 25 || action == 29 || action == 30) return 1;")
+    lines.append("  if (action == 31 && (zdb_ieq(arg2, \"readfile\") || zdb_ieq(arg2, \"writefile\") || zdb_ieq(arg2, \"load_extension\"))) return 1;")
+    lines.append("  if (action == 19) {")
+    lines.append("    const char *allowed[6] = {\"table_info\", \"table_xinfo\", \"foreign_key_list\", \"index_list\", \"index_info\", \"index_xinfo\"};")
+    lines.append("    int i; for (i = 0; i < 6; ++i) if (zdb_ieq(arg1, allowed[i])) return 0;")
+    lines.append("    return 1;")
+    lines.append("  }")
+    lines.append("  return 0;")
+    lines.append("}")
+    lines.append("static long zdb_deadline_clock = 0;")
+    lines.append("static int zdb_progress(void *unused) { (void)unused; return clock() >= zdb_deadline_clock; }")
+    lines.append("static int zdb_path_ok(const char *path) {")
+    lines.append("  size_t len = strlen(path);")
+    lines.append("  const char *exts[3] = {\".db\", \".sqlite\", \".sqlite3\"};")
+    lines.append("  int i, ext_ok = 0;")
+    lines.append("  if (len == 0) return 0;")
+    lines.append("  if (path[0] == '/' || path[0] == '\\\\') return 0;")
+    lines.append("  if (len > 1 && path[1] == ':') return 0;")
+    lines.append("  for (i = 0; path[i]; ++i) {")
+    lines.append("    if ((i == 0 || path[i-1] == '/' || path[i-1] == '\\\\') && path[i] == '.' && path[i+1] == '.' && (path[i+2] == '/' || path[i+2] == '\\\\' || path[i+2] == 0)) return 0;")
+    lines.append("  }")
+    lines.append("  for (i = 0; i < 3; ++i) { size_t el = strlen(exts[i]); if (len > el && zdb_ieq(path + len - el, exts[i])) ext_ok = 1; }")
+    lines.append("  return ext_ok;")
+    lines.append("}")
+    lines.append("static sqlite3 *zdb_conn(const char *name, zepa_db_value handle_value) {")
+    lines.append("  long handle = zdb_handle_number(handle_value);")
+    lines.append("  if (handle < 1 || handle > zdb_next_handle || handle > 64 || zdb_conns[handle - 1] == NULL) {")
+    lines.append("    snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s expects a database handle returned by db_open\", name);")
+    lines.append("    if (handle >= 1 && handle <= zdb_next_handle) snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s failed: unknown or closed database handle\", name);")
+    lines.append("    zepa_fail(zdb_errbuf);")
+    lines.append("  }")
+    lines.append("  return zdb_conns[handle - 1];")
+    lines.append("}")
+    lines.append("static zepa_db_value zepa_db_open(zepa_db_value path_value) {")
+    lines.append("  sqlite3 *conn = NULL;")
+    lines.append("  const char *path;")
+    lines.append("  int rc;")
+    lines.append("  if (!zdb_is_text(path_value)) zepa_fail(\"db_open expects text path\");")
+    lines.append("  path = zdb_text(path_value);")
+    lines.append("  if (zdb_open_count >= ZDB_MAX_OPEN) zdb_fail(\"db_open\", \"more than 8 open databases; db_close one first\");")
+    lines.append("  if (zdb_next_handle >= 64) zdb_fail(\"db_open\", \"handle space exhausted\");")
+    lines.append("  if (strcmp(path, \":memory:\") != 0 && !zdb_path_ok(path)) zdb_fail(\"db_open\", \"database path must end in .db, .sqlite, or .sqlite3 (or be \\\":memory:\\\") and stay relative without ..\");")
+    lines.append("  rc = sqlite3_open_v2(path, &conn, 0x2 | 0x4 | 0x10000, NULL);")
+    lines.append("  if (rc != ZDB_OK || conn == NULL) { const char *msg = conn ? sqlite3_errmsg(conn) : \"out of memory\"; snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"db_open failed: %s\", msg); if (conn) sqlite3_close(conn); zepa_fail(zdb_errbuf); }")
+    lines.append("  sqlite3_busy_timeout(conn, 5000);")
+    lines.append("  {")
+    lines.append("    sqlite3_stmt *pragma_stmt = NULL;")
+    lines.append("    const char *pragmas = \"PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA cache_size = -8192; PRAGMA max_page_count = 65536;\";")
+    lines.append("    const char *tail = pragmas;")
+    lines.append("    while (tail && *tail) {")
+    lines.append("      if (sqlite3_prepare_v2(conn, tail, -1, &pragma_stmt, &tail) != ZDB_OK) break;")
+    lines.append("      if (pragma_stmt) { sqlite3_step(pragma_stmt); sqlite3_finalize(pragma_stmt); pragma_stmt = NULL; }")
+    lines.append("    }")
+    lines.append("  }")
+    lines.append("  sqlite3_set_authorizer(conn, zdb_authorize, NULL);")
+    lines.append("  zdb_next_handle += 1;")
+    lines.append("  zdb_conns[zdb_next_handle - 1] = conn;")
+    lines.append("  zdb_open_count += 1;")
+    lines.append("  return zdb_from_handle(zdb_next_handle);")
+    lines.append("}")
+    lines.append("static sqlite3_stmt *zdb_prepare(const char *name, sqlite3 *conn, zepa_db_value sql_value, zepa_db_value params) {")
+    lines.append("  const char *sql;")
+    lines.append("  const char *tail = NULL;")
+    lines.append("  sqlite3_stmt *stmt = NULL;")
+    lines.append("  int i, count;")
+    lines.append("  long text_bytes = 0;")
+    lines.append("  if (!zdb_is_text(sql_value)) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s expects text SQL\", name); zepa_fail(zdb_errbuf); }")
+    lines.append("  sql = zdb_text(sql_value);")
+    lines.append("  if (!zdb_is_list(params)) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s expects a list of parameters\", name); zepa_fail(zdb_errbuf); }")
+    lines.append("  if (zdb_list_len(params) > 1024) zdb_fail(name, \"more than 1024 parameters\");")
+    lines.append("  if (strlen(sql) > 65536) zdb_fail(name, \"SQL exceeds the 65536 byte limit\");")
+    lines.append("  {")
+    lines.append("    const char *p = sql; int blank = 1;")
+    lines.append("    while (*p) { if (*p != ' ' && *p != '\\t' && *p != '\\n' && *p != '\\r') { blank = 0; break; } p++; }")
+    lines.append("    if (blank) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s expects a SQL statement\", name); zepa_fail(zdb_errbuf); }")
+    lines.append("  }")
+    lines.append("  if (sqlite3_prepare_v2(conn, sql, -1, &stmt, &tail) != ZDB_OK) zdb_fail(name, sqlite3_errmsg(conn));")
+    lines.append("  if (stmt == NULL) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s expects a SQL statement\", name); zepa_fail(zdb_errbuf); }")
+    lines.append("  if (tail) {")
+    lines.append("    const char *p = tail;")
+    lines.append("    while (*p == ' ' || *p == '\\t' || *p == '\\n' || *p == '\\r' || *p == ';') p++;")
+    lines.append("    if (*p) { sqlite3_finalize(stmt); zdb_fail(name, \"only one SQL statement per call\"); }")
+    lines.append("  }")
+    lines.append("  count = sqlite3_bind_parameter_count(stmt);")
+    lines.append("  for (i = 1; i <= count; ++i) if (sqlite3_bind_parameter_name(stmt, i) != NULL) { sqlite3_finalize(stmt); zdb_fail(name, \"named parameters are not supported; use positional ? parameters\"); }")
+    lines.append("  if (count != zdb_list_len(params)) {")
+    lines.append("    snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s failed: SQL expects %d parameters, got %d\", name, count, zdb_list_len(params));")
+    lines.append("    sqlite3_finalize(stmt); zepa_fail(zdb_errbuf);")
+    lines.append("  }")
+    lines.append("  for (i = 0; i < count; ++i) {")
+    lines.append("    zepa_db_value item = zdb_list_get(params, i);")
+    lines.append("    int rc;")
+    lines.append("    if (zdb_is_none(item)) rc = sqlite3_bind_null(stmt, i + 1);")
+    lines.append("    else if (zdb_is_bool(item)) rc = sqlite3_bind_int64(stmt, i + 1, zdb_bool_value(item) ? 1 : 0);")
+    lines.append("    else if (zdb_is_text(item)) {")
+    lines.append("      const char *text = zdb_text(item);")
+    lines.append("      text_bytes += (long)strlen(text);")
+    lines.append("      if (text_bytes > 1048576) { sqlite3_finalize(stmt); zdb_fail(name, \"parameter text exceeds the 1048576 byte limit\"); }")
+    lines.append("      rc = sqlite3_bind_text(stmt, i + 1, text, -1, (void (*)(void *))(-1));")
+    lines.append("    } else if (zdb_is_number(item)) rc = sqlite3_bind_int64(stmt, i + 1, zdb_number_value(item));")
+    lines.append("    else { sqlite3_finalize(stmt); snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"%s parameters must be none, number, bool, or text\", name); zepa_fail(zdb_errbuf); rc = -1; }")
+    lines.append("    if (rc != ZDB_OK) { sqlite3_finalize(stmt); zdb_fail(name, sqlite3_errmsg(conn)); }")
+    lines.append("  }")
+    lines.append("  zdb_deadline_clock = clock() + 10 * CLOCKS_PER_SEC;")
+    lines.append("  sqlite3_progress_handler(conn, 1000, zdb_progress, NULL);")
+    lines.append("  return stmt;")
+    lines.append("}")
+    lines.append("static zepa_db_value zepa_db_exec(zepa_db_value handle, zepa_db_value sql, zepa_db_value params) {")
+    lines.append("  sqlite3 *conn = zdb_conn(\"db_exec\", handle);")
+    lines.append("  sqlite3_stmt *stmt = zdb_prepare(\"db_exec\", conn, sql, params);")
+    lines.append("  int rc;")
+    lines.append("  zepa_db_value out;")
+    lines.append("  if (sqlite3_column_count(stmt) > 0) { sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zdb_fail(\"db_exec\", \"statement returns rows; use db_query for SELECT (RETURNING is not supported)\"); }")
+    lines.append("  rc = sqlite3_step(stmt);")
+    lines.append("  sqlite3_finalize(stmt);")
+    lines.append("  sqlite3_progress_handler(conn, 0, NULL, NULL);")
+    lines.append("  if (rc != ZDB_DONE && rc != ZDB_ROW) zdb_fail(\"db_exec\", sqlite3_errmsg(conn));")
+    lines.append("  out = zdb_make_map();")
+    lines.append("  zdb_map_put(out, \"changes\", zdb_from_number(sqlite3_changes(conn)));")
+    lines.append("  zdb_map_put(out, \"last_insert_id\", zdb_from_number((long)sqlite3_last_insert_rowid(conn)));")
+    lines.append("  return out;")
+    lines.append("}")
+    lines.append("static zepa_db_value zepa_db_query(zepa_db_value handle, zepa_db_value sql, zepa_db_value params) {")
+    lines.append("  sqlite3 *conn = zdb_conn(\"db_query\", handle);")
+    lines.append("  sqlite3_stmt *stmt = zdb_prepare(\"db_query\", conn, sql, params);")
+    lines.append("  int cols, i, rows = 0;")
+    lines.append("  long text_bytes = 0;")
+    lines.append("  zepa_db_value out;")
+    lines.append("  if (!sqlite3_stmt_readonly(stmt)) { sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zdb_fail(\"db_query\", \"statement is not read-only; use db_exec for writes\"); }")
+    lines.append("  cols = sqlite3_column_count(stmt);")
+    lines.append("  if (cols > 128) { sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zdb_fail(\"db_query\", \"more than 128 result columns\"); }")
+    lines.append("  for (i = 0; i < cols; ++i) {")
+    lines.append("    int j;")
+    lines.append("    for (j = i + 1; j < cols; ++j) if (strcmp(sqlite3_column_name(stmt, i), sqlite3_column_name(stmt, j)) == 0) {")
+    lines.append("      snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"db_query failed: duplicate result column `%s`; alias it in SQL\", sqlite3_column_name(stmt, i));")
+    lines.append("      sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zepa_fail(zdb_errbuf);")
+    lines.append("    }")
+    lines.append("  }")
+    lines.append("  out = zdb_make_list();")
+    lines.append("  for (;;) {")
+    lines.append("    int rc = sqlite3_step(stmt);")
+    lines.append("    zepa_db_value row;")
+    lines.append("    if (rc == ZDB_DONE) break;")
+    lines.append("    if (rc != ZDB_ROW) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"db_query failed: %s\", sqlite3_errmsg(conn)); sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zepa_fail(zdb_errbuf); }")
+    lines.append("    if (rows >= 10000) { sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zdb_fail(\"db_query\", \"more than 10000 result rows; add LIMIT\"); }")
+    lines.append("    rows += 1;")
+    lines.append("    row = zdb_make_map();")
+    lines.append("    for (i = 0; i < cols; ++i) {")
+    lines.append("      const char *col = sqlite3_column_name(stmt, i);")
+    lines.append("      int type = sqlite3_column_type(stmt, i);")
+    lines.append("      if (type == 5) zdb_map_put(row, col, zdb_none_value());")
+    lines.append("      else if (type == 1) zdb_map_put(row, col, zdb_from_number((long)sqlite3_column_int64(stmt, i)));")
+    lines.append("      else if (type == 3) {")
+    lines.append("        int bytes = sqlite3_column_bytes(stmt, i);")
+    lines.append("        const unsigned char *text = sqlite3_column_text(stmt, i);")
+    lines.append("        if (bytes > 262144) { snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"db_query failed: column `%s` exceeds the 262144 byte text limit\", col); sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zepa_fail(zdb_errbuf); }")
+    lines.append("        text_bytes += bytes;")
+    lines.append("        if (text_bytes > 8388608) { sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zdb_fail(\"db_query\", \"result text exceeds the 8388608 byte limit\"); }")
+    lines.append("        zdb_map_put(row, col, zdb_from_text(text ? (const char *)text : \"\"));")
+    lines.append("      } else {")
+    lines.append("        snprintf(zdb_errbuf, sizeof(zdb_errbuf), \"db_query failed: column `%s` is %s and Zepa has no %s type; CAST it in SQL\", col, type == 2 ? \"REAL\" : \"BLOB\", type == 2 ? \"float\" : \"blob\");")
+    lines.append("        sqlite3_finalize(stmt); sqlite3_progress_handler(conn, 0, NULL, NULL); zepa_fail(zdb_errbuf);")
+    lines.append("      }")
+    lines.append("    }")
+    lines.append("    zdb_list_push(out, row);")
+    lines.append("  }")
+    lines.append("  sqlite3_finalize(stmt);")
+    lines.append("  sqlite3_progress_handler(conn, 0, NULL, NULL);")
+    lines.append("  return out;")
+    lines.append("}")
+    lines.append("static zepa_db_value zepa_db_close(zepa_db_value handle_value) {")
+    lines.append("  long handle = zdb_handle_number(handle_value);")
+    lines.append("  if (handle < 1 || handle > 64 || handle > zdb_next_handle || zdb_conns[handle - 1] == NULL) return zdb_from_bool(0);")
+    lines.append("  sqlite3_close(zdb_conns[handle - 1]);")
+    lines.append("  zdb_conns[handle - 1] = NULL;")
+    lines.append("  zdb_open_count -= 1;")
+    lines.append("  return zdb_from_bool(1);")
+    lines.append("}")
 
 def emit_c(program, out_path):
     lines = []
@@ -666,6 +939,9 @@ def emit_c(program, out_path):
     lines.append("static value *len_value(value *v) { if (v->kind == VK_LIST || v->kind == VK_MAP) return vnum(from_int(v->count)); if (v->kind == VK_STR) { const unsigned char *p = (const unsigned char *)(v->str ? v->str : \"\"); int32_t chars = 0; while (*p != 0) { if ((*p & 0xC0) != 0x80) chars++; p++; } return vnum(from_int(chars)); } zepa_fail(\"len expects text, list, or map\"); return vnone(); }")
     lines.append("static value *map_get_builtin(value *map, value *key) { if (map->kind != VK_MAP) zepa_fail(\"map_get expects a map\"); int idx = map_find(map, key->str ? key->str : \"\"); if (idx < 0) return vnone(); return map->vals[idx]; }")
     lines.append("static value *map_set_builtin(value *map, value *key, value *val) { if (map->kind != VK_MAP) zepa_fail(\"map_set expects a map\"); map_set(map, key->str ? key->str : \"\", val); return map; }")
+    if any(instr.get("op") == "call" and instr.get("name") in _DB_BUILTINS for instr in program):
+        lines.append("#include <time.h>")
+        _emit_db_runtime(lines)
     lines.append("static value *list_concat_value(value *a, value *b) {")
     lines.append("  if (a->kind != VK_LIST || b->kind != VK_LIST) zepa_fail(\"list_concat_non_list\");")
     lines.append("  value *out = vlist();")
@@ -2271,6 +2547,15 @@ def _normalize_macos_macho(path):
         raise RuntimeError(f"codesign re-sign failed: {result.stderr}")
 
 
+def _c_needs_sqlite(c_path):
+    """True when emitted C uses db_* and must link system libsqlite3."""
+    try:
+        with open(c_path, "r", encoding="utf-8", errors="ignore") as fh:
+            return "ZEPA_DB_SQLITE_LINK" in fh.read()
+    except OSError:
+        return False
+
+
 def compile_c(c_path, out_path, compiler=None, extra_args=None):
     """Compile the emitted C file into a native executable."""
     cc = compiler or find_c_compiler()
@@ -2305,7 +2590,8 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
             if vcvars:
                 bat_lines.append(f'call "{vcvars}" >nul')
             bat_lines.append(
-                f'"{cc}" /Brepro /nologo {_msvc_opt} /Fo:"{object_path}" /Fe:"{out_path}" "{c_path}" /link /Brepro')
+                f'"{cc}" /Brepro /nologo {_msvc_opt} /Fo:"{object_path}" /Fe:"{out_path}" "{c_path}" /link /Brepro'
+                + (" sqlite3.lib" if _c_needs_sqlite(c_path) else ""))
             with open(bat_path, "w", newline="\r\n") as fh:
                 fh.write("\n".join(bat_lines) + "\n")
             args = ["cmd", "/c", bat_path]
@@ -2324,6 +2610,13 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
         bat_path = None
         object_path = None
         args = [cc, f"-O{_opt}", "-o", out_path, c_path]
+        # db_* programs carry the ZEPA_DB_SQLITE_LINK marker and need the
+        # system SQLite library; other programs stay dependency-free.
+        if _c_needs_sqlite(c_path):
+            # ZEPA_SQLITE_LIB may name an explicit library path; default
+            # is the system -lsqlite3 (runtime-only installs without the
+            # dev symlink are retried below via -l:libsqlite3.so.0).
+            args.append(_env("ZEPA_SQLITE_LIB") or "-lsqlite3")
         # Darwin: keep LC_UUID (dyld refuses arm64 executables without
         # it -- CI 50190406103 after -Wl,-no_uuid); _normalize_macos_macho
         # below rewrites it deterministically after linking.
@@ -2337,6 +2630,12 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
         clean_env = dict(os.environ, ZERO_AR_DATE="1")
     try:
         result = subprocess.run(args, capture_output=True, text=True, env=clean_env)
+        if (result.returncode != 0 and "-lsqlite3" in args
+                and "cannot find -lsqlite3" in result.stderr):
+            args = ["-l:libsqlite3.so.0" if a == "-lsqlite3" else a
+                    for a in args]
+            result = subprocess.run(args, capture_output=True, text=True,
+                                    env=clean_env)
     finally:
         for temporary_path in (bat_path, object_path):
             if temporary_path:

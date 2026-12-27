@@ -557,7 +557,14 @@ mod tests {
             parse_function_name_and_type_parameters("pair<T, U>").expect("valid generic head"),
             ("pair".to_string(), vec!["T".to_string(), "U".to_string()])
         );
-        for invalid in ["identity<>", "identity<T, T>", "identity<t>", "identity<T"] {
+        for invalid in [
+            "identity<>",
+            "identity<T, T>",
+            "identity<t>",
+            "identity<T",
+            "identity<T = number>",
+            "identity<T: number>",
+        ] {
             assert!(
                 parse_function_name_and_type_parameters(invalid).is_err(),
                 "accepted invalid generic head {invalid:?}"

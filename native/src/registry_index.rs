@@ -22,9 +22,11 @@
 //! the platform cache dir + `zepa/registry-index`) with a TTL
 //! (`ZEPA_REGISTRY_CACHE_TTL` seconds, default 3600; 0 always
 //! revalidates). Cached bytes are SHA-256 re-verified against the
-//! cache metadata on every read and the cached `.asc` (when one was
-//! fetched) is re-evaluated against the signature policy, so a
-//! tampered cache entry is discarded, not trusted. Offline mode and
+//! cache metadata on every read, the cached `.asc` is bound to the
+//! metadata by its own SHA-256 (a deleted, added, or altered cached
+//! signature discards the entry instead of silently downgrading it),
+//! and a cached `.asc` is re-evaluated against the signature policy,
+//! so a tampered cache entry is discarded, not trusted. Offline mode and
 //! network failure fall back to a cached index with a warning.
 //! Resolution (`add`/install) deliberately does not use the cache:
 //! a stale index must not silently hide a yank or security removal.
@@ -267,7 +269,13 @@ fn is_remote_source(source: &str) -> bool {
 
 /// Structural check for an armored detached signature. This is not
 /// cryptographic verification; it only distinguishes "present but
-/// malformed" (fail closed) from "present and well-formed".
+/// malformed" (fail closed) from "present and well-formed". Strict
+/// on purpose: exactly one armor block with nothing but blank lines
+/// outside it, optional `Key: value` armor headers separated from
+/// the body by a blank line, base64 body lines only (padding only
+/// at the very end), and an optional trailing `=crc` line. An HTML
+/// error page, a concatenated second block, or junk around the
+/// armor is malformed, never "well-formed but unverified".
 fn validate_armored_signature(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_SIGNATURE_BYTES {
         return Err(format!(
@@ -276,31 +284,91 @@ fn validate_armored_signature(bytes: &[u8]) -> Result<(), String> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "registry index signature is not valid UTF-8 armor".to_string())?;
-    let begin = "-----BEGIN PGP SIGNATURE-----";
-    let end = "-----END PGP SIGNATURE-----";
-    let Some(begin_at) = text.find(begin) else {
-        return Err("registry index signature is malformed (missing PGP armor header)".into());
+    let malformed = |reason: &str| format!("registry index signature is malformed ({reason})");
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let first = lines.iter().position(|line| !line.trim().is_empty());
+    let last = lines.iter().rposition(|line| !line.trim().is_empty());
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(malformed("missing PGP armor header"));
     };
-    let Some(end_at) = text.find(end) else {
-        return Err("registry index signature is malformed (missing PGP armor footer)".into());
-    };
-    if end_at <= begin_at {
-        return Err("registry index signature is malformed (armor out of order)".into());
+    if lines[first] != "-----BEGIN PGP SIGNATURE-----" {
+        return Err(malformed("missing PGP armor header"));
     }
-    let body = &text[begin_at + begin.len()..end_at];
-    // Armor body: optional `Key: value` headers, a blank line, base64
-    // lines, and a `=crc` line. Require at least one base64 line.
-    let has_base64 = body.lines().any(|line| {
-        let line = line.trim();
-        line.len() >= 16
-            && line
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
-    });
-    if !has_base64 {
-        return Err("registry index signature is malformed (no base64 body)".into());
+    if last == first || lines[last] != "-----END PGP SIGNATURE-----" {
+        return Err(malformed("missing PGP armor footer"));
+    }
+    let inner = &lines[first + 1..last];
+    if inner
+        .iter()
+        .any(|line| line.starts_with("-----BEGIN") || line.starts_with("-----END"))
+    {
+        return Err(malformed("multiple PGP armor blocks"));
+    }
+    // Optional armor headers (`Comment: ...`), then a blank line.
+    let mut body_start = 0;
+    while body_start < inner.len() && is_armor_header(inner[body_start]) {
+        body_start += 1;
+    }
+    if body_start > 0 {
+        if body_start >= inner.len() || !inner[body_start].trim().is_empty() {
+            return Err(malformed("armor headers not followed by a blank line"));
+        }
+        body_start += 1;
+    } else if body_start < inner.len() && inner[body_start].trim().is_empty() {
+        body_start += 1;
+    }
+    let mut body = &inner[body_start..];
+    // Optional CRC24 line: `=` + 4 base64 characters, last line only.
+    if let Some((crc, rest)) = body.split_last() {
+        if crc.starts_with('=') {
+            let crc = &crc[1..];
+            if crc.len() != 4 || !crc.bytes().all(is_base64_byte) {
+                return Err(malformed("bad armor CRC line"));
+            }
+            body = rest;
+        }
+    }
+    if body.is_empty() {
+        return Err(malformed("no base64 body"));
+    }
+    let mut total = 0usize;
+    for (index, line) in body.iter().enumerate() {
+        let is_last = index + 1 == body.len();
+        if line.is_empty() || line.len() > 76 {
+            return Err(malformed("bad base64 line"));
+        }
+        let padding = line.bytes().rev().take_while(|byte| *byte == b'=').count();
+        if padding > 2 || (padding > 0 && !is_last) {
+            return Err(malformed("base64 padding not at the end"));
+        }
+        if !line[..line.len() - padding].bytes().all(is_base64_byte) {
+            return Err(malformed("non-base64 character in armor body"));
+        }
+        if !is_last && line.len() % 4 != 0 {
+            return Err(malformed("bad base64 line length"));
+        }
+        total += line.len();
+    }
+    if total % 4 != 0 || total < 16 {
+        return Err(malformed("bad base64 body length"));
     }
     Ok(())
+}
+
+fn is_base64_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')
+}
+
+fn is_armor_header(line: &str) -> bool {
+    let Some((key, value)) = line.split_once(':') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && value.starts_with(' ')
+        && !value.trim().is_empty()
 }
 
 /// Apply the signature policy to one fetched index. `signature` is
@@ -350,8 +418,16 @@ fn evaluate_signature_policy(
             .map_err(|error| {
                 format!("registry index signature verification failed for {source}: {error}")
             })?;
+        // A verifier that cannot report a well-formed signer
+        // fingerprint has not verified anything we can pin or
+        // display: fail closed instead of reporting `verified`
+        // with a garbage identity.
+        let Some(signer_normalized) = normalize_fingerprint(&signer) else {
+            return Err(format!(
+                "registry index signature verification failed for {source}: verifier reported a malformed signer fingerprint"
+            ));
+        };
         if let Some(pinned) = &config.pinned_fingerprint {
-            let signer_normalized = normalize_fingerprint(&signer).unwrap_or(signer.clone());
             if signer_normalized != *pinned {
                 return Err(format!(
                     "registry index signature for {source} was made by {signer_normalized}, not the pinned maintainer fingerprint {pinned}"
@@ -360,7 +436,7 @@ fn evaluate_signature_policy(
         }
         return Ok((
             IndexSignatureStatus::Verified {
-                fingerprint: signer,
+                fingerprint: signer_normalized,
             },
             warnings,
         ));
@@ -461,7 +537,46 @@ fn read_cached_index(
         discard(warnings, "cached index no longer parses");
         return None;
     }
-    let signature = fs::read(&signature_path).ok();
+    // The signature is bound to the metadata: a cached `.asc` that
+    // was deleted, added, or altered after the fetch discards the
+    // whole entry rather than silently downgrading (or upgrading)
+    // the signature status. Entries written before this binding
+    // existed have no `signature_sha256` and are discarded once,
+    // then refetched in the bound format.
+    let signature = match meta.get("signature").and_then(serde_json::Value::as_str) {
+        Some("present") => {
+            let Some(expected) = meta
+                .get("signature_sha256")
+                .and_then(serde_json::Value::as_str)
+            else {
+                discard(warnings, "cache metadata has no signature checksum");
+                return None;
+            };
+            let Ok(bytes) = fs::read(&signature_path) else {
+                discard(warnings, "cached signature file is missing");
+                return None;
+            };
+            if sha256_hex(&bytes) != expected {
+                discard(warnings, "cached signature checksum mismatch");
+                return None;
+            }
+            Some(bytes)
+        }
+        Some("absent") => {
+            if signature_path.exists() {
+                discard(
+                    warnings,
+                    "cached signature present but metadata says absent",
+                );
+                return None;
+            }
+            None
+        }
+        _ => {
+            discard(warnings, "cache metadata has no signature state");
+            return None;
+        }
+    };
     Some(CachedIndex {
         bytes,
         signature,
@@ -494,6 +609,7 @@ fn write_cached_index(
         "fetched_at": fetched_at,
         "index_sha256": sha256_hex(index_bytes),
         "signature": if signature.is_some() { "present" } else { "absent" },
+        "signature_sha256": signature.map(sha256_hex),
     });
     write_atomic(
         &meta_path,
@@ -703,7 +819,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     const INDEX: &[u8] = br#"{"packages":[{"name":"json","version":"0.1.0","source":"https://example.invalid/json.pkg","checksum":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#;
-    const ASC: &[u8] = b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAl\n=abcd\n-----END PGP SIGNATURE-----\n";
+    const ASC: &[u8] = b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n=abcd\n-----END PGP SIGNATURE-----\n";
+    // Test fixture only. This value is NOT a confirmed maintainer
+    // fingerprint: do not pin it in the binary or publish it as one
+    // (see docs/REGISTRY_SIGNING_RUNBOOK_EN.md).
     const PIN: &str = "19FE3F5143F57EE78D7F5CC976717B15611204BC";
 
     struct FixtureVerifier {
@@ -1163,5 +1282,132 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("is invalid"), "{error}");
+    }
+    #[test]
+    fn armor_structure_is_strict() {
+        // Real `gpg --armor --detach-sign` shapes: optional headers,
+        // blank line, 64-char base64 lines, CRC line.
+        assert!(validate_armored_signature(ASC).is_ok());
+        assert!(validate_armored_signature(
+            b"-----BEGIN PGP SIGNATURE-----\nComment: test\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n=abcd\n-----END PGP SIGNATURE-----\n"
+        )
+        .is_ok());
+        for bad in [
+            // Junk / HTML around the armor is not well-formed.
+            &b"<html>404</html>\n-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\n"[..],
+            &b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\ntrailing\n"[..],
+            // A second concatenated block.
+            &b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\n-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\n"[..],
+            // Non-base64 body, padding mid-body, header without blank.
+            &b"-----BEGIN PGP SIGNATURE-----\n\nnot base64 at all here!!\n-----END PGP SIGNATURE-----\n"[..],
+            &b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAA=\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\n"[..],
+            &b"-----BEGIN PGP SIGNATURE-----\nComment: test\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n-----END PGP SIGNATURE-----\n"[..],
+            // Bad CRC line and empty body.
+            &b"-----BEGIN PGP SIGNATURE-----\n\niQIzBAABCAAdFiEEfixturefixturefixturefixturefixtureAAAAl\n=ab!\n-----END PGP SIGNATURE-----\n"[..],
+            &b"-----BEGIN PGP SIGNATURE-----\n\n-----END PGP SIGNATURE-----\n"[..],
+        ] {
+            let error = validate_armored_signature(bad).unwrap_err();
+            assert!(error.contains("malformed"), "{error}");
+        }
+    }
+
+    #[test]
+    fn verifier_malformed_signer_fingerprint_fails_closed() {
+        let calls = RefCell::new(Vec::new());
+        let fetch = fixture_fetcher(
+            BTreeMap::from([
+                (
+                    "https://example.invalid/index.json".to_string(),
+                    Ok(INDEX.to_vec()),
+                ),
+                (
+                    "https://example.invalid/index.json.asc".to_string(),
+                    Ok(ASC.to_vec()),
+                ),
+            ]),
+            &calls,
+        );
+        // No pin configured: a garbage signer identity must still
+        // never be reported as verified.
+        let error = load_registry_index_with_fetcher(
+            "https://example.invalid/index.json",
+            &config(None),
+            &FixtureVerifier {
+                signer: "not-a-fingerprint".to_string(),
+                reject: false,
+            },
+            &fetch,
+        )
+        .unwrap_err();
+        assert!(error.contains("malformed signer fingerprint"), "{error}");
+
+        // A spaced/lowercase signer report is normalized before it
+        // is compared with the pin and stored as verified.
+        let mut cfg = config(None);
+        cfg.pinned_fingerprint = Some(PIN.to_string());
+        let spaced = PIN
+            .to_ascii_lowercase()
+            .as_bytes()
+            .chunks(4)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let load = load_registry_index_with_fetcher(
+            "https://example.invalid/index.json",
+            &cfg,
+            &FixtureVerifier {
+                signer: spaced,
+                reject: false,
+            },
+            &fetch,
+        )
+        .unwrap();
+        assert_eq!(
+            load.signature,
+            IndexSignatureStatus::Verified {
+                fingerprint: PIN.to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn cached_signature_is_bound_to_cache_metadata() {
+        // Deleted, altered, or added cached `.asc` discards the
+        // entry: offline load then errors instead of silently
+        // downgrading to absent/checksum-only.
+        for label in ["deleted", "altered", "added"] {
+            let dir = temp_cache_dir(label);
+            let mut cfg = config(Some(dir.clone()));
+            let seeded_signature = if label == "added" { None } else { Some(ASC) };
+            write_cached_index(
+                &dir,
+                "https://example.invalid/index.json",
+                INDEX,
+                seeded_signature,
+                cfg.now_unix,
+            )
+            .unwrap();
+            let (_, signature_path, _) = cache_paths(&dir, "https://example.invalid/index.json");
+            match label {
+                "deleted" => fs::remove_file(&signature_path).unwrap(),
+                "altered" => fs::write(&signature_path, b"tampered").unwrap(),
+                _ => fs::write(&signature_path, ASC).unwrap(),
+            }
+            cfg.offline = true;
+            let calls = RefCell::new(Vec::new());
+            let failing = fixture_fetcher(BTreeMap::new(), &calls);
+            let error = load_registry_index_with_fetcher(
+                "https://example.invalid/index.json",
+                &cfg,
+                &UnavailableOpenPgpVerifier,
+                &failing,
+            )
+            .unwrap_err();
+            assert!(
+                error.contains("no cached registry index"),
+                "{label}: {error}"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }

@@ -1,0 +1,38 @@
+# Receipt-splitter core. Pure functions; main.zp supplies the demo data.
+# All money is integer kyat: no floats, and the per-person shares always
+# add back up to the total (the remainder goes 1 kyat at a time to the
+# first people, never lost or invented).
+
+fn split_bill(items, people, service_pct):
+    if people < 1:
+        return {"ok": false, "error": "people_must_be_at_least_1"}
+    if service_pct < 0 or service_pct > 100:
+        return {"ok": false, "error": "service_pct_out_of_range"}
+    if len(items) == 0:
+        return {"ok": false, "error": "no_items"}
+    let subtotal = 0
+    for item in items:
+        if item["price"] < 0 or item["qty"] < 1:
+            return {"ok": false, "error": "bad_item", "item": item["name"]}
+        subtotal = subtotal + item["price"] * item["qty"]
+    let service = subtotal * service_pct / 100
+    let total = subtotal + service
+    let base = total / people
+    let remainder = total - base * people
+    let shares = []
+    for i in range(people):
+        if i < remainder:
+            shares = append(shares, base + 1)
+        else:
+            shares = append(shares, base)
+    return {"ok": true, "subtotal": subtotal, "service_pct": service_pct, "service": service, "total": total, "people": people, "shares": shares}
+
+fn render(result):
+    if result["ok"] == false:
+        return "error: " + result["error"]
+    let lines = []
+    lines = append(lines, "subtotal " + str(result["subtotal"]) + " kyat, service " + str(result["service_pct"]) + "% = " + str(result["service"]) + " kyat")
+    lines = append(lines, "total " + str(result["total"]) + " kyat for " + str(result["people"]) + " people")
+    for i in range(len(result["shares"])):
+        lines = append(lines, "  person " + str(i + 1) + ": " + str(result["shares"][i]) + " kyat")
+    return join(lines, "\n")

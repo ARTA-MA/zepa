@@ -1,0 +1,13 @@
+[package]
+name = "zepa-example-receipt-splitter"
+version = "0.1.0"
+main = "main.zp"
+description = "Split a receipt between people in integer kyat, service charge included, shares summing exactly to the total."
+
+[permissions]
+network = false
+filesystem = "none"
+process = false
+env = ["ZEPA_PEOPLE", "ZEPA_SERVICE_PCT"]
+
+[dependencies]
