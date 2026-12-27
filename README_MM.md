@@ -29,7 +29,7 @@ Zepa ကို ယခင်က **Zap** ဟု ခေါ်ခဲ့သည်။ 
 
 | Item | Current value |
 | --- | --- |
-| Current release line | `v2.13.0` |
+| လက်ရှိ release line | `v2.13.0` |
 | Source files | `.zp` (အများအားဖြင့် `main.zp`) |
 | Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` ဆက်ဖတ်နိုင်သည်) |
 | Runtime | Standalone native CLI/runtime; Zepa programs များ run ရန် Python, Node.js, Rust runtime မလိုပါ |
