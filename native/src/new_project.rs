@@ -431,10 +431,14 @@ pub fn scaffold_registry(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     fs::create_dir_all(&parent).map_err(|e| io_error(&parent, &e))?;
+    // Unique per call: parallel scaffolds of the same package in
+    // one process must not share (or delete) one staging tree.
+    static STAGING_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let staging = parent.join(format!(
-        ".zepa-new-{}-{}",
+        ".zepa-new-{}-{}-{}",
         std::process::id(),
-        package.checksum.get(..8).unwrap_or("template")
+        package.checksum.get(..8).unwrap_or("template"),
+        STAGING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     if staging.exists() {
         return Err(refused(format!(
@@ -703,8 +707,18 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("zepa-new-test-{}-{}", std::process::id(), tag));
+        // Unique per call, not just per process+tag: parallel tests
+        // sharing a tag (both registry-template tests) otherwise
+        // remove_dir_all each other's tree mid-scaffold, which on
+        // Windows surfaces as os error 3 (PATH_NOT_FOUND).
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "zepa-new-test-{}-{}-{}",
+            std::process::id(),
+            tag,
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

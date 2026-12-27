@@ -2551,7 +2551,20 @@ def _c_needs_sqlite(c_path):
     """True when emitted C uses db_* and must link system libsqlite3."""
     try:
         with open(c_path, "r", encoding="utf-8", errors="ignore") as fh:
-            return "ZEPA_DB_SQLITE_LINK" in fh.read()
+            # Only the bare emitted comment line counts. The seed C
+            # program embeds the db header source as string data, so
+            # the marker text appears there too (possibly on a line
+            # with no quote, when the string table wraps) and must
+            # not gain a sqlite link dep -- on Windows that turned
+            # into gcc failing on -l:libsqlite3.so.0 for the seed.
+            # The real header emits exactly this comment line.
+            return any(
+                line.strip() == (
+                    "marker: ZEPA_DB_SQLITE_LINK). Semantics mirror "
+                    "native stdlib_db.rs:"
+                )
+                for line in fh
+            )
     except OSError:
         return False
 
@@ -2591,7 +2604,8 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
                 bat_lines.append(f'call "{vcvars}" >nul')
             bat_lines.append(
                 f'"{cc}" /Brepro /nologo {_msvc_opt} /Fo:"{object_path}" /Fe:"{out_path}" "{c_path}" /link /Brepro'
-                + (" sqlite3.lib" if _c_needs_sqlite(c_path) else ""))
+                + ((" " + (_env("ZEPA_SQLITE_LIB") or "winsqlite3.lib"))
+                   if _c_needs_sqlite(c_path) else ""))
             with open(bat_path, "w", newline="\r\n") as fh:
                 fh.write("\n".join(bat_lines) + "\n")
             args = ["cmd", "/c", bat_path]
@@ -2632,7 +2646,12 @@ def compile_c(c_path, out_path, compiler=None, extra_args=None):
         result = subprocess.run(args, capture_output=True, text=True, env=clean_env)
         if (result.returncode != 0 and "-lsqlite3" in args
                 and "cannot find -lsqlite3" in result.stderr):
-            args = ["-l:libsqlite3.so.0" if a == "-lsqlite3" else a
+            # Windows has no libsqlite3 dev symlink and no .so:
+            # link the system winsqlite3.dll import library instead.
+            # Linux runtime-only installs use the versioned .so.
+            fallback = ("-lwinsqlite3" if platform.system() == "Windows"
+                        else "-l:libsqlite3.so.0")
+            args = [fallback if a == "-lsqlite3" else a
                     for a in args]
             result = subprocess.run(args, capture_output=True, text=True,
                                     env=clean_env)

@@ -565,6 +565,31 @@ def _parse_postfix_str(value: str, start_column: int):
     return {"kind": "name", "name": value, "span": _span(1, start_column, len(value))}
 
 
+def _fix_await_span(node, line_number):
+    """Owned parser rebases await (and its operand) to the statement
+    line; other expression spans stay expression-relative (line 1).
+    Mirror that exactly so host/owned ASTs diff clean."""
+    if isinstance(node, dict):
+        if node.get("kind") == "await":
+            def _set_line(n):
+                if isinstance(n, dict):
+                    if isinstance(n.get("span"), dict):
+                        n["span"]["line"] = line_number
+                    for v in n.values():
+                        _set_line(v)
+                elif isinstance(n, list):
+                    for v in n:
+                        _set_line(v)
+            _set_line(node)
+            return node
+        for v in node.values():
+            _fix_await_span(v, line_number)
+    elif isinstance(node, list):
+        for v in node:
+            _fix_await_span(v, line_number)
+    return node
+
+
 def _parse_declaration(line: str, line_number: int):
     if not line.startswith("let "):
         return None
@@ -584,7 +609,7 @@ def _parse_declaration(line: str, line_number: int):
     else:
         name = name_part
     expr_str = rest[eq_idx + 1:].strip()
-    value = _parse_expression_str(expr_str, 1)
+    value = _fix_await_span(_parse_expression_str(expr_str, 1), line_number)
     return {
         "annotation": annotation,
         "exported": False,
@@ -601,7 +626,7 @@ def _parse_assignment(line: str, line_number: int):
         return None
     name = line[:eq_idx].strip()
     expr_str = line[eq_idx + 1:].strip()
-    value = _parse_expression_str(expr_str, 1)
+    value = _fix_await_span(_parse_expression_str(expr_str, 1), line_number)
     return {
         "kind": "assignment",
         "name": name,
@@ -613,7 +638,7 @@ def _parse_assignment(line: str, line_number: int):
 def _parse_simple_stmt(keyword: str, rest: str, line_number: int, body_column: int = 1):
     if keyword in ("break", "continue"):
         return {"kind": keyword, "span": _span(line_number, body_column, len(keyword))}
-    value = _parse_expression_str(rest.strip(), 1) if rest else None
+    value = _fix_await_span(_parse_expression_str(rest.strip(), 1), line_number) if rest else None
     if keyword == "say":
         return {"kind": "say", "span": _span(line_number, body_column, len(keyword) + 1 + len(rest.strip())), "value": value}
     if keyword == "raise":
@@ -704,7 +729,7 @@ def _parse_line_statement(line: str, line_number: int, body_column: int, lines: 
         return stmt
     if trimmed.startswith("return"):
         rest = trimmed[7:].strip() if len(trimmed) > 7 else ""
-        value = _parse_expression_str(rest, 1) if rest else None
+        value = _fix_await_span(_parse_expression_str(rest, 1), line_number) if rest else None
         return {"kind": "return", "span": _span(line_number, body_column, len(trimmed)), "value": value}
     if trimmed.startswith("say "):
         return _parse_simple_stmt("say", trimmed[4:].strip(), line_number, body_column)
@@ -762,7 +787,7 @@ def _parse_line_statement(line: str, line_number: int, body_column: int, lines: 
     if stmt:
         stmt["span"] = _span(line_number, body_column, len(trimmed))
         return stmt
-    expr = _parse_expression_str(trimmed, 1)
+    expr = _fix_await_span(_parse_expression_str(trimmed, 1), line_number)
     return {"kind": "expression", "span": _span(line_number, body_column, len(trimmed)), "value": expr}
 
 
