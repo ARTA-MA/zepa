@@ -286,3 +286,22 @@ The current source baseline is v2.13.0. The [canonical current-status page](docs
 ## License
 
 Zepa is released under the [MIT License](LICENSE).
+
+## Contributors
+
+GitHub lists 8 contributors for this repository — maintainer [@hidecard](https://github.com/hidecard), [@yhacomputer-yit](https://github.com/yhacomputer-yit), [@AndrewDisco](https://github.com/AndrewDisco), [@ARTA-MA](https://github.com/ARTA-MA), [@manus-agent](https://github.com/manus-agent), plus automation/AI agents github-actions[bot], Copilot, and devin-ai-integration[bot]. Full list and live graph: [CONTRIBUTORS.md](CONTRIBUTORS.md) · https://github.com/hidecard/zepa/graphs/contributors
+
+## Community
+
+- **Roadmap:** [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Code of conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Organization:** [ZepaLang-Dev](https://github.com/ZepaLang-Dev) — docs and Zepa Studio
+
+## Support
+
+See [SUPPORT.md](SUPPORT.md) for where to ask questions, report bugs, or request features, and [SECURITY.md](SECURITY.md) for security reports. GitHub Sponsors profiles are listed in [.github/FUNDING.yml](.github/FUNDING.yml) (`ZepaLang-Dev`, `hidecard`); sponsorship approval may still be pending review.
+
+## Status sync (2026-12-27)
+
+Master now includes the B4 seed-try fix + mega-8, mega-9 self-host M1, the while-else fixture fix, and the seed CLI usage fix, on top of the v2.13.0 release line. Honest CI status: the last fully green scheduled run was #1303 (2026-12-26), which predates those changes; runs #1305-#1308 did not pass, so the newer test claims (434/436) are not yet CI-verified. B4 certification remains the acceptance contract earned under the former Zap name; post-rename evidence is being re-earned in CI.
