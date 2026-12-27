@@ -4,6 +4,8 @@ Honest status: v2.13.0 prepared (pending tag), v2.12.0 latest published; B4 cont
 2026-12-25); shipped CLI is still the Rust reference (`self_hosted=false`).
 Language first — compiler correctness before ecosystem features.
 
+B4: Linux, Windows, and macOS evidence complete
+
 ## Now (compiler maturity)
 - [ ] Parser completeness / arbitrary-input diagnostics parity (owned parser guard landed)
 - [ ] Type inference depth + typed IR coverage
