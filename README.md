@@ -2,57 +2,66 @@
 
 ![Zepa AI-Native Programming Language banner](assets/branding/zap-banner.png)
 
-[![CI](https://github.com/hidecard/zepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hidecard/zepa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/hidecard/zepa)](https://github.com/hidecard/zepa/releases/latest) [![License](https://img.shields.io/github/license/hidecard/zepa)](LICENSE) [![Docs](https://img.shields.io/badge/docs-EN%20%2F%20MM-blue)](https://zepalang-dev.github.io/Zepa-Docs/) [![Studio](https://img.shields.io/badge/try-Zepa%20Studio-purple)](https://zepalang-dev.github.io/zepa-studio/) [![npm](https://img.shields.io/npm/v/%40zepalang%2Fsdk?label=%40zepalang%2Fsdk)](https://www.npmjs.com/package/@zepalang/sdk) [![PyPI](https://img.shields.io/pypi/v/zepa-sdk)](https://pypi.org/project/zepa-sdk/) [![crates.io](https://img.shields.io/crates/v/zepa-sdk)](https://crates.io/crates/zepa-sdk) [![VS Code](https://img.shields.io/visual-studio-marketplace/v/ArkarYan.zaplang-support)](https://marketplace.visualstudio.com/items?itemName=ArkarYan.zaplang-support)  **Community:** [Contributors](docs/CONTRIBUTORS.md) · [Roadmap](docs/ROADMAP.md)
+[![CI](https://github.com/hidecard/zepa/actions/workflows/ci.yml/badge.svg)](https://github.com/hidecard/zepa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/hidecard/zepa)](https://github.com/hidecard/zepa/releases/latest) [![License](https://img.shields.io/github/license/hidecard/zepa)](LICENSE) [![Docs](https://img.shields.io/badge/docs-EN%20%2F%20MM-blue)](https://zepalang-dev.github.io/Zepa-Docs/) [![Studio](https://img.shields.io/badge/try-Zepa%20Studio-purple)](https://zepalang-dev.github.io/zepa-studio/) [![npm](https://img.shields.io/npm/v/%40zepalang%2Fsdk?label=%40zepalang%2Fsdk)](https://www.npmjs.com/package/@zepalang/sdk) [![PyPI](https://img.shields.io/pypi/v/zepa-sdk)](https://pypi.org/project/zepa-sdk/) [![crates.io](https://img.shields.io/crates/v/zepa-sdk)](https://crates.io/crates/zepa-sdk) [![VS Code](https://img.shields.io/badge/VS%20Code-extension-blue)](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support)
 
+**English** · [မြန်မာ](README_MM.md) · [Documentation hub (EN)](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Documentation hub (MM)](docs/DOCUMENTATION_NAVIGATION_MM.md) · [Language guide](docs/LEARN_ZEPA_EN.md) · [Roadmap](docs/ROADMAP.md) · [Contributors](docs/CONTRIBUTORS.md)
 
+Zepa is a readable, AI-native programming language with a standalone native CLI and runtime. It is designed so people and AI coding tools can read, write, check, format, and test the same `.zp` source with clear diagnostics.
 
+Zepa was formerly named **Zap**. Source files still use the `.zp` extension, and legacy `zap.toml`, `zap.lock`, and `ZAP_*` environment names remain readable as fallbacks; see [CHANGELOG.md](CHANGELOG.md).
 
+## Contents
 
-**Documentation:** [English](README.md) · [မြန်မာ](README_MM.md) · [Documentation hub](docs/DOCUMENTATION_NAVIGATION_EN.md) · [Language Guide](docs/LEARN_ZEPA_EN.md)
+- [Current status](#current-status)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Language at a glance](#language-at-a-glance)
+- [CLI essentials](#cli-essentials)
+- [Packages and registry](#packages-and-registry)
+- [SDKs and editor](#sdks-and-editor)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Contributors](#contributors)
+- [Community and support](#community-and-support)
+- [License](#license)
 
-**VS Code:** [ZepaLang for VS Code](https://marketplace.visualstudio.com/items?itemName=ArkarYan.zaplang-support) — syntax highlighting, LSP diagnostics, run/check/format commands.
+## Current status
 
-> **Zepa** is an AI-native, readable general-purpose programming language with `.zp` source files, indentation-based blocks, optional type checking, explicit modules, structured errors, and a standalone native runtime. Its tools and project contracts are designed so both people and AI agents can inspect, build, test, debug, and maintain Zepa projects reliably.
-
-Zepa is distributed as a native executable. After Zepa is installed, a project can be created, checked, built, tested, and served without installing Python, Node.js, Java, or Rust as application runtime dependencies. HTML, CSS, plain JavaScript, or the built output of React, Vue, Svelte, and other frontend tools can be placed under the project’s `public/` directory and served by Zepa.
-
-> **Renamed:** Zepa was formerly called Zap. The `.zp` extension is unchanged; legacy `zap.toml`/`zap.lock`, `ZAP_*` environment variables, and other pre-rename names are still read as fallbacks. See the changelog for details.
-
-## AI-Native Programming Language — Current Release
-
-| Item | Status |
-|---|---|
+| Item | Current value |
+| --- | --- |
 | Current release line | `v2.13.0` |
-| Source files | `.zp`, commonly `main.zp` |
-| Project manifest | `zepa.toml` |
-| Lockfile | `zepa.lock` |
-| Runtime | Standalone native executable |
-| Platforms | Linux x86_64, Windows x86_64, macOS ARM64 |
-| Bootstrap stage | **B4 certified (acceptance-contract scope)** — first earned under the former Zap name (CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324)), re-earned under the Zepa name 2026-12-25 (full-evidence CI #1231, master `32e80f9`, 20/20) and again after mega-9 (full-evidence CI #1303, master `e2e8cca`, 20/20 jobs — 0 failed / 0 cancelled / 0 skipped — including B4 Platform Evidence on Linux, Windows, and macOS plus the cross-platform comparison); Rust remains reference owner of complete semantics (`self_hosted=false`, see boundary below) |
-| Reference implementation | Rust native CLI/runtime remains the owner of complete semantics |
+| Source files | `.zp` (commonly `main.zp`) |
+| Project files | `zepa.toml`, `zepa.lock` (legacy `zap.toml` / `zap.lock` still readable) |
+| Runtime | Standalone native CLI/runtime; no Python, Node.js, or Rust runtime is required to run Zepa programs |
+| Release platforms | Linux x86_64, Windows x86_64, macOS ARM64 |
+| Bootstrap stage | **B4 certified (acceptance-contract scope)** — re-earned under the Zepa name on 2026-12-25 (full-evidence CI #1231, master `32e80f9`, 20/20 jobs; the Windows bootstrap job was skipped by design) |
+| Reference implementation | Rust native CLI/runtime remains the owner of complete semantics (`self_hosted=false`) |
 | License | MIT |
-| Repository | [github.com/hidecard/zepa](https://github.com/hidecard/zepa) |
-| Releases | [GitHub Releases](https://github.com/hidecard/zepa/releases) |
-| Current status | [Canonical current-status page](docs/CURRENT_STATUS_EN.md) |
 
-## Install the AI-Native Programming Language
+**Honest boundary:** B4 certification covers the acceptance contract — full Bootstrap Platform Equivalence on Linux, Windows, and macOS plus the cross-platform comparison. It does not mean the Zepa-written implementation owns all language semantics yet; the Rust reference implementation still does.
 
-> **v2.12.0 naming note:** v2.12.0 is the first **Zepa**-named release (`zepa-2.12.0-…` archives, `zepa` executable). The previous release, v2.11.19, was published under the former **Zap** name (`zap-2.11.19-…` / `zap`). Legacy `zap.toml`/`ZAP_*` remain readable as fallbacks. The VS Code extension is **ZepaLang for VS Code 0.1.1** on the Marketplace (extension ID unchanged).
+Canonical status, kept in sync in English and Burmese: [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) · [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md). Release history: [CHANGELOG.md](CHANGELOG.md).
 
-Download the archive matching your operating system and CPU architecture from the [v2.13.0 release page](https://github.com/hidecard/zepa/releases/tag/v2.13.0), verify its checksum and signature, extract it, and place the `zepa` executable on `PATH`. Native archives are published for Linux x86_64, macOS ARM64 and Windows x86_64 with SHA-256 checksums, detached signatures, a manifest and signed provenance. There is no macOS x64 archive in v2.13.0; Intel Mac users build from source (Development below).
+## Install
 
-### Linux
+Download the archive for your operating system and CPU from the [v2.13.0 release](https://github.com/hidecard/zepa/releases/tag/v2.13.0), verify its SHA-256 checksum and detached signature against the release manifest, extract it, and put `zepa` on your `PATH`.
+
+| Platform | Archive |
+| --- | --- |
+| Linux x86_64 | `zepa-2.13.0-linux-x86_64.tar.gz` |
+| macOS ARM64 | `zepa-2.13.0-macos-arm64.tar.gz` |
+| Windows x86_64 | `zepa-2.13.0-windows-x86_64.zip` |
+
+There is no macOS x86_64 (Intel) archive in this release; Intel Mac users can build from source. Keep the install in a user-owned directory — no administrator rights are needed.
 
 ```bash
+# Linux
 tar -xzf zepa-2.13.0-linux-x86_64.tar.gz
 cd zepa
 bash install.sh
 zepa --version
-```
 
-### macOS ARM64
-
-```bash
+# macOS (ARM64)
 tar -xzf zepa-2.13.0-macos-arm64.tar.gz
 cd zepa
 chmod +x install.sh
@@ -60,258 +69,136 @@ chmod +x install.sh
 zepa --version
 ```
 
-### Windows
-
-The expected archive is `zepa-2.13.0-windows-x86_64.zip`.
-
 ```bat
+:: Windows (x86_64), after extracting zepa-2.13.0-windows-x86_64.zip
 cd C:\Zepa
 install_windows.bat
 zepa.exe --version
 ```
 
-If you do not have administrator access, keep the executable in a user-owned directory and add that directory to `PATH`. The [complete Language Guide](docs/LEARN_ZEPA_EN.md) contains platform-specific installation and verification details.
+Platform-specific install and verification details are in the [language guide](docs/LEARN_ZEPA_EN.md).
 
-## Create an AI-Native Zepa Project
+## Quick start
 
-Zepa intentionally uses a simple, user-managed project workflow. There is no Django-style `startapp` command and no hidden app registry.
+Create a project, run it, then check, format, and test it:
 
 ```bash
 zepa new my_app
 cd my_app
-zepa check
-zepa build --locked
-zepa test tests
-zepa dev
+zepa run main.zp
+zepa check main.zp
+zepa fmt main.zp
+zepa test
 ```
 
-The single generator creates the following structure:
-
-```text
-my_app/
-├── zepa.toml
-├── zepa.lock
-├── main.zp
-├── web.zp
-├── server.zp
-├── models/
-├── functions/
-├── ui/
-├── routes/
-├── middleware/
-├── migrations/
-├── admin/
-├── public/
-└── tests/
-```
-
-These are ordinary user-owned directories. Add, remove, rename, and organize modules directly inside the project as it grows. Use `models/` for data shape and validation, `functions/` for business logic, `ui/` for browser UI metadata, `routes/` for HTTP routes, `middleware/` for request/response policy, `migrations/` for schema changes, `admin/` for optional administration registrations, `public/` for browser assets, and `tests/` for executable checks.
-
-## First Zepa Program
-
-Create `hello.zp`:
+A first program:
 
 ```zepa
-fn greet(name: text) -> text:
-    return "Hello, " + name
+fn greet(name) {
+    return "Hello, " + name + "!"
+}
 
-say greet("Zepa")
+print(greet("Zepa"))
 ```
 
-Run it with:
+Projects are simple and user-managed — there is no hidden registry. A typical project contains `main.zp`, `zepa.toml`, and folders such as `models/`, `functions/`, `ui/`, `routes/`, `middleware/`, `migrations/`, `admin/`, `public/`, and `tests/` as the app needs them.
 
-```bash
-zepa hello.zp
-# or
-zepa run hello.zp
-```
+## Language at a glance
 
-## Language at a Glance
+- **Readable syntax** — functions, classes, modules, and control flow (`if` / `elif` / `else`, loops, `try` / `except`) that read close to plain English.
+- **Static checking** — type inference and clear, actionable diagnostics from `zepa check`.
+- **Web-native** — routes, middleware, and UI support for building web apps in `.zp` files.
+- **Data builtins** — capability-gated, workspace-confined SQLite builtins (`db_open` / `db_exec` / `db_query` / `db_close`) and `constant_time_equals` for safe comparisons.
+- **AI-friendly tooling** — deterministic formatting (`zepa fmt`), tests (`zepa test`), and machine-readable output for AI coding tools.
 
-```zepa
-let scores: list<number> = [80, 45, 90]
+## CLI essentials
 
-fn passed(score: number) -> bool:
-    return score >= 50
+| Task | Command |
+| --- | --- |
+| Create a project | `zepa new <name>` |
+| Run a program | `zepa run main.zp` |
+| Check types and diagnostics | `zepa check main.zp` |
+| Format source | `zepa fmt main.zp` |
+| Run tests | `zepa test` |
+| Search packages | `zepa search <query>` |
+| List / inspect packages | `zepa list` · `zepa info <package>` |
+| Add / remove a package | `zepa add <package>` · `zepa remove <package>` |
+| Clean package cache | `zepa clean` |
+| Preview publishing | `zepa publish --dry-run` |
+| Show version | `zepa --version` |
 
-for score in scores:
-    if passed(score):
-        say "passed: " + str(score)
-```
+## Packages and registry
 
-The language includes text, numbers, booleans, lists, maps, objects, functions, classes, inheritance, optional annotations, closures, explicit modules, JSON, `Result`/`Option`, default and named arguments, bounded asynchronous tasks, and deterministic diagnostics.
+The package registry went live on 2026-12-26. The index is at <https://zepalang-dev.github.io/zepa-packages/index.json> and the registry repository is [ZepaLang-Dev/zepa-packages](https://github.com/ZepaLang-Dev/zepa-packages).
 
-## AI-Native Developer Documentation
+- **10 official packages** are registered; `test`, `json`, `log`, `sqlite`, and `jwt` are usable now, while `env`, `datetime`, `csv`, `http`, and `markdown` are awaiting their registry push.
+- Packages ship as checksum-verified `.zpkg` artifacts; `zepa add json` works today.
+- Four bundled templates are available: `hello`, `cli`, `api`, and `library`.
+- **Honest status:** index checksum verification works, but maintainer signing (`_index.json.asc`) is still pending, so signature verification is not claimed yet.
 
-Zepa follows an AI-native development roadmap: first complete compiler correctness and B4 self-hosting, then strengthen language/runtime reliability, developer tooling, machine-readable project interfaces, permission-aware agent tools, real-world application workflows, provider-neutral AI contracts, and community adoption. The roadmap does not treat scaffolding as production readiness. See the [AI-native roadmap](docs/ROADMAP_EN.md) and [current status](docs/CURRENT_STATUS_EN.md).
+Package guide: [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) · [docs/PACKAGE_MM.md](docs/PACKAGE_MM.md).
 
-| Need | Start here |
-|---|---|
-| Install and learn Zepa from beginner to advanced | [English Language Guide](docs/LEARN_ZEPA_EN.md) · [မြန်မာ Language Guide](docs/LEARN_ZEPA_MM.md) |
-| Searchable syntax reference | [English syntax](docs/SYNTAX_GUIDE_EN.md) · [မြန်မာ syntax](docs/SYNTAX_GUIDE.md) |
-| Normative language behavior | [English specification](docs/LANGUAGE_SPEC_EN.md) · [မြန်မာ specification](docs/LANGUAGE_SPEC_MM.md) |
-| Standard library | [English index](docs/STDLIB_INDEX_EN.md) · [မြန်မာ index](docs/STDLIB_INDEX_MM.md) |
-| Package and lockfile workflow | [English package guide](docs/PACKAGE_EN.md) · [မြန်မာ package guide](docs/PACKAGE.md) |
-| Web framework and frontend integration | [Zepa Web guide](docs/ZEPA_WEB_NATIVE_EN.md) · [Frontend integration](docs/FRONTEND_INTEGRATION_EN.md) |
-| Runtime, memory, and async boundaries | [Runtime state](docs/RUNTIME_STATE_EN.md) · [Memory contract](docs/MEMORY_BUDGET_OBJECT_STORE_EN.md) · [Async boundaries](docs/ASYNC_BOUNDARIES_EN.md) |
-| Host adapter and deployment | [Host guide](docs/ZEPA_HOST_EN.md) · [Deployment guide](docs/DEPLOYMENT_EN.md) · [Cloud deployment guide](docs/DEPLOYMENT_CLOUD_EN.md) |
-| Roadmap and planning | [Roadmap](docs/ROADMAP_EN.md) · [Repository structure](docs/REPO_STRUCTURE.md) · [B4 certification plan](docs/B4_CERTIFICATION_ACTION_PLAN.md) · [Database strategy](docs/DATABASE_PROVIDER_STRATEGY_EN.md) · [Adoption tracker](docs/M7_ADOPTION_TRACKER.md) |
-| Frequently asked questions (`.zp`, `self_hosted=false`, B4) | [English FAQ](docs/FAQ_EN.md) · [မြန်မာ FAQ](docs/FAQ_MM.md) |
-| Burmese documentation navigation | [မြန်မာ documentation hub](docs/DOCUMENTATION_NAVIGATION_MM.md) |
+## SDKs and editor
 
-## SDKs (v0.2.0, live)
+The SDKs (v0.2.0) wrap the `zepa` CLI — install the CLI first; the SDKs do not bundle the binary.
 
-Official SDKs wrap the `zepa` CLI (install Zepa v2.13.0 first; SDKs do not bundle the binary):
+| Ecosystem | Install |
+| --- | --- |
+| JavaScript / TypeScript | `npm install @zepalang/sdk` |
+| Python | `pip install zepa-sdk` |
+| Rust | `cargo add zepa-sdk` |
+| VS Code | [Zepalang extension](https://marketplace.visualstudio.com/items?itemName=Arkaryan.zaplang-support) (extension ID unchanged from the Zap era) |
+| Browser | [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/) |
 
-| Language | Install | Registry |
+SDK source and releases: [ZepaLang-Dev/zepa-sdk](https://github.com/ZepaLang-Dev/zepa-sdk).
+
+## Documentation
+
+English and Burmese documentation are kept in sync in pairs. Start from the navigation hubs: [docs/DOCUMENTATION_NAVIGATION_EN.md](docs/DOCUMENTATION_NAVIGATION_EN.md) · [docs/DOCUMENTATION_NAVIGATION_MM.md](docs/DOCUMENTATION_NAVIGATION_MM.md).
+
+| Topic | English | မြန်မာ |
 | --- | --- | --- |
-| JavaScript / TypeScript | `npm install @zepalang/sdk` | [npm](https://www.npmjs.com/package/@zepalang/sdk) |
-| Python | `pip install zepa-sdk` | [PyPI](https://pypi.org/project/zepa-sdk/) |
-| Rust | `cargo add zepa-sdk` | [crates.io](https://crates.io/crates/zepa-sdk) |
-| Go | `go get github.com/ZepaLang-Dev/zepa-sdk-go@v0.2.0` | [GitHub](https://github.com/ZepaLang-Dev/zepa-sdk-go/releases/tag/v0.2.0) |
+| Learn Zepa | [docs/LEARN_ZEPA_EN.md](docs/LEARN_ZEPA_EN.md) | [docs/LEARN_ZEPA_MM.md](docs/LEARN_ZEPA_MM.md) |
+| Usage | [docs/USAGE_EN.md](docs/USAGE_EN.md) | [docs/USAGE_MM.md](docs/USAGE_MM.md) |
+| Syntax guide | [docs/SYNTAX_GUIDE_EN.md](docs/SYNTAX_GUIDE_EN.md) | [docs/SYNTAX_GUIDE_MM.md](docs/SYNTAX_GUIDE_MM.md) |
+| Language specification | [docs/LANGUAGE_SPEC_EN.md](docs/LANGUAGE_SPEC_EN.md) | [docs/LANGUAGE_SPEC_MM.md](docs/LANGUAGE_SPEC_MM.md) |
+| Standard library | [docs/STDLIB_INDEX_EN.md](docs/STDLIB_INDEX_EN.md) | [docs/STDLIB_INDEX_MM.md](docs/STDLIB_INDEX_MM.md) |
+| Packages | [docs/PACKAGE_EN.md](docs/PACKAGE_EN.md) | [docs/PACKAGE_MM.md](docs/PACKAGE_MM.md) |
+| Framework / web | [docs/FRAMEWORK_EN.md](docs/FRAMEWORK_EN.md) · [docs/ZEPA_WEB_NATIVE_EN.md](docs/ZEPA_WEB_NATIVE_EN.md) | [docs/FRAMEWORK_MM.md](docs/FRAMEWORK_MM.md) · [docs/ZEPA_WEB_NATIVE_MM.md](docs/ZEPA_WEB_NATIVE_MM.md) |
+| Deployment | [docs/DEPLOYMENT_EN.md](docs/DEPLOYMENT_EN.md) | [docs/DEPLOYMENT_MM.md](docs/DEPLOYMENT_MM.md) |
+| Current status | [docs/CURRENT_STATUS_EN.md](docs/CURRENT_STATUS_EN.md) | [docs/CURRENT_STATUS_MM.md](docs/CURRENT_STATUS_MM.md) |
+| FAQ | [docs/FAQ_EN.md](docs/FAQ_EN.md) | [docs/FAQ_MM.md](docs/FAQ_MM.md) |
 
-Announcements: [Zepa v2.13.0 released](https://github.com/hidecard/zepa/releases/tag/v2.13.0) · [Zepa v2.12.0 released](https://github.com/hidecard/zepa/discussions/36) · [B4 full green under the Zepa name](https://github.com/hidecard/zepa/discussions/47). Honest status: shipped CLI is still the Rust reference (`self_hosted=false`); B4 acceptance-contract certification, first earned under the former Zap name, was re-earned under the Zepa name in full-evidence CI #1231 (20/20, master `32e80f9`, 2026-12-25).
-
-## Package registry (live, 2026-12-26)
-
-The static package registry is live: [index](https://zepalang-dev.github.io/zepa-packages/index.json) ·
-[repo](https://github.com/ZepaLang-Dev/zepa-packages) ·
-[templates index](https://zepalang-dev.github.io/zepa-packages/templates/index.json)
-(the four bundled `zepa new` templates: `hello`, `cli`, `api`, `library`).
-
-First official packages, all **0.1.0**, zero permissions, zero dependencies,
-SHA-256-checksummed `.pkg` artifacts (validate workflow green):
-
-| Package | What it does |
-|---|---|
-| `test` | Assertion helpers and a small case runner for Zepa tests |
-| `json` | JSON helpers: safe decode, dotted path lookup, merge, pretty print |
-| `log` | Leveled structured logging in text and JSON lines, no permissions |
-
-Honest status: the index is checksum-verified; maintainer signing
-(`index.json.asc`) is still pending, so signature verification is not claimed
-yet. CLI package commands (`zepa search` / `info` / `add` with resolve + lock +
-install and a permission prompt / `remove` / `clean` / `publish --dry-run`,
-plus `.pkg` extraction and import resolution) shipped in **v2.13.0**
-(2026-12-26) — `zepa add json` works with the released binary.
-Good-first issues [#37–#46](https://github.com/hidecard/zepa/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-and the new batch [#49–#58](https://github.com/hidecard/zepa/issues/49) are open
-for contributors; roadmap updates are in
-[Discussion #28](https://github.com/hidecard/zepa/discussions/28).
-
-Mega-batch 2 (shipped in v2.13.0): type-inference fixes (parameter scope, map inference, sound `or` narrowing), diagnostics parity (real `at L:C` spans in CLI JSON/LSP), and guest crypto (`sha256`, `hmac_sha256`, `base64url_*`, `constant_time_equals`) + SQLite (`db_open`/`db_exec`/`db_query`/`db_close`, capability-gated and workspace-confined) builtins. Shipped in v2.13.0 together with registry CLI, elif, and try/except runtime-error catching.
-
-## AI-Native CLI Essentials
-
-```bash
-zepa file.zp                 # run a source file
-zepa new my_app               # create a complete user-managed Web project
-zepa check .                  # validate a Zepa project directory
-zepa check --json .           # emit structured diagnostics
-zepa build --locked .         # validate reproducible build inputs
-zepa test tests               # run Zepa tests
-zepa fmt main.zp              # format source
-zepa lint main.zp             # report style issues
-zepa lock                    # generate canonical lock data
-zepa install                 # validate locked dependencies
-zepa update                  # regenerate lock data after manifest changes
-zepa web check               # validate Web configuration
-zepa dev                     # start the bounded development server
-zepa --help                  # show all commands
-```
-
-## Application and Frontend Integration
-
-Plain HTML, CSS, and JavaScript work without a JavaScript runtime in production:
-
-```html
-<script type="module" src="/assets/app.js"></script>
-```
-
-A React, Vue, Svelte, or other frontend project may be built separately and its output copied into `public/`. Zepa serves the resulting files; it does not require npm or Node.js at deployment time. Keep API route declarations in `routes/` and browser assets in `public/` as described in the [frontend integration guide](docs/FRONTEND_INTEGRATION_EN.md).
-
-## What Is Implemented and What Is Deferred
-
-The current stable direction covers the `.zp` language core, native CLI, project manifests and lockfiles, typed checks, modules, classes, Result/Option, JSON, tests, formatter/linter, structured diagnostics, LSP foundations, a user-managed Web scaffold, bounded native Web serving, and SQLite-first migration contracts.
-
-### Bootstrap and self-hosting status
-
-The B4 acceptance contract was **certified under the former Zap name** (see "B4 status" below): genuine seed evidence passed on all three platforms in CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324) (head `687b11e3`), covering validation parity, the Rust-free contract, artifact manifest, full acceptance matrix, three-stage self-hosting, second-stage rebuild, clean environment, and byte determinism. The Rust native implementation remains the reference owner for complete semantics; certification covers the B4 acceptance contract, not a claim that the shipped Rust CLI is Zepa-owned or production Zepa-only. Current focus is the language itself; the Web framework is set aside until the language/bootstrap work is further along.
-
-**Proven state (2026-12-19, master `687b11e3`):**
-
-- Zepa-owned VM coverage is **66/66 opcodes + 31/31 builtins, CI-proven**, and the seed lowering gate runs **1,263 fixtures in CI**.
-- Runner slices r1–r3 are in: single-file running, import inlining, and guest `argv`.
-- General-purpose seed slices s1–s3 are in: `seed_main` entry and its exit surface.
-- Seed frontend slices: f1 `try`/`except`, f2 `break`/`continue`, and f3 field/method access are landed; the f3 guard fix (`306ad5c3`) passed CI run [49934258199](https://github.com/hidecard/zepa/actions/runs/49934258199) (all jobs success except Sonar, which was cancelled). f4 (class definitions) is landed with CI green after the stale-host-while-condition guard fix (`fd6e6e20`), and f5 (import/export statement lowering and nested-fn closures) is landed with CI green after the parse-shape fix (`22c0729a`, CI run [50053465353](https://github.com/hidecard/zepa/actions/runs/50053465353); Rust quality checks success including seed lowering 1,263 fixtures and VM opcode coverage).
-- **B4 certified:** the genuine Zepa-produced seed (not the cargo Rust seed) passed the full evidence chain on Linux x86_64, Windows x86_64, and macOS ARM64; `certification_ready=true` and `rust_free_provenance=true` now apply to Zepa-produced seeds only (cargo-built seeds remain `false`). The `stdlib_catalog` update remains held pending its own go-ahead.
-
-B4 certification is scoped to the acceptance contract and its evidence chain; it does not mean the shipped Rust CLI is Zepa-owned or that Zepa is production Zepa-only.
-
-Zepa is now in a **compiler maturity phase**: P0 parser completeness, complete type inference, general typed-IR production, and diagnostic parity; then P1 runtime/package reliability and reproducible builds; P2 machine-readable AI interfaces and stdlib; P3 real-world validation and community. Complete type inference, arbitrary-program parser and diagnostic parity, general typed-IR production, and package/build ownership remain future roadmap work beyond the certified B4 acceptance scope. Do not interpret certification as fully Zepa-only production ownership. The detailed boundary is maintained in the [Bootstrap Contract](docs/BOOTSTRAP_CONTRACT_EN.md), and broader product scope is tracked in the [language specification](docs/LANGUAGE_SPEC_EN.md), contracts, tests, and release notes.
-
-A complete ORM, provider-neutral production migration platform, user-defined trait syntax, production asynchronous I/O reactor, cross-file semantic rename, template compiler, and hidden app registry are not claimed as complete. Their status is tracked in the same specification and release documentation.
-
-### B4 status (single canonical statement)
-
-- **Certified (Zap era):** the B4 acceptance contract was certified under the former **Zap** name on 2026-12-19 (master `687b11e3`, CI run [50457457324](https://github.com/hidecard/zepa/actions/runs/50457457324)) — genuine seed evidence passed on Linux, Windows, and macOS within that contract scope.
-- **Re-earned (Zepa):** after the 2026-12-22 rename to Zepa, full-evidence CI #1231 on master `32e80f9` (2026-12-25) passed **20/20 jobs — 0 failed / 0 cancelled / 0 skipped** — including B4 Platform Evidence on Linux (2h59m), Windows (4h14m), and macOS (3h37m) and the B4 cross-platform comparison, so B4 is claimed certified under the Zepa name within the same acceptance-contract scope. Fast-tier CI passes alone (B4 jobs skipped) are still not B4 proof.
-- **Boundary:** certification covers the B4 acceptance contract, not production Zepa-only ownership. The shipped CLI is still the Rust reference (`self_hosted=false`); v2.12.0 is tagged at `b7cca68`.
-
-## Development and AI-Agent Contribution Workflow
-
-Zepa itself is implemented in Rust. To build the runtime from source, install the pinned toolchain described by `rust-toolchain.toml`, then run:
-
-```bash
-cargo test --manifest-path native/Cargo.toml --all-targets
-cargo build --release --manifest-path native/Cargo.toml
-```
-
-To run just the smoke tests for the checked-in hello examples and their expected output:
-
-```bash
-cargo test --locked --manifest-path native/Cargo.toml --test examples
-```
-
-Before contributing, run `make doctor` to distinguish missing environment prerequisites from test failures, then run the documentation, Web scaffold, release-version, VS Code asset, and LSP parity validators described in the [documentation hub](docs/DOCUMENTATION_NAVIGATION_EN.md). The repository uses `master` as the integrated baseline; stale merged branches are pruned only after their changes are present in `master`, while active review branches remain subject to their pull requests. See the [branch hygiene and merge record](docs/BRANCH_HYGIENE_EN.md) before merging or deleting a branch.
+More: [repository structure](docs/REPO_STRUCTURE.md), [B4 certification](docs/BOOTSTRAP_B4_CERTIFICATION_EN.md), [roadmap](docs/ROADMAP.md), and the hosted docs at <https://zepalang-dev.github.io/Zepa-Docs/>.
 
 ## Contributing
 
-Contributions are welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and [SUPPORT.md](SUPPORT.md). Questions and ideas go to [Discussions](https://github.com/hidecard/zepa/discussions); starter tasks are labelled [`good first issue`](https://github.com/hidecard/zepa/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Security reports follow [SECURITY.md](SECURITY.md) — never a public issue.
-
-## Release provenance
-
-The current source baseline is v2.13.0. The [canonical current-status page](docs/CURRENT_STATUS_EN.md) records the active B0 boundary and the signed provenance fields for the latest published release. The preceding v2.3.0, v2.2.7, and earlier release records remain available in [GitHub Releases](https://github.com/hidecard/zepa/releases) and the bilingual `CHANGELOG` files. Release artifacts are published only after version consistency, native tests, cross-platform builds, security checks, documentation checks, and installer verification pass.
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, then pick a [good first issue](https://github.com/hidecard/zepa/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or join the [contributors roadmap discussion](https://github.com/hidecard/zepa/discussions/28). Please keep English and Burmese documentation in sync when you change either one.
 
 ## Contributors
 
-<a href="https://github.com/hidecard"><img src="https://github.com/hidecard.png?size=80" width="48" height="48" alt="hidecard" title="hidecard (maintainer)" /></a>
-<a href="https://github.com/ARTA-MA"><img src="https://github.com/ARTA-MA.png?size=80" width="48" height="48" alt="ARTA-MA" title="ARTA-MA" /></a>
-<a href="https://github.com/AndrewDisco"><img src="https://github.com/AndrewDisco.png?size=80" width="48" height="48" alt="AndrewDisco" title="AndrewDisco" /></a>
+Thanks to everyone who builds Zepa:
 
-Every merged contributor is credited in [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md)
-and in release notes. New here? Start with a
-[`good first issue`](https://github.com/hidecard/zepa/labels/good%20first%20issue).
+| Avatar | Contributor | Role |
+| --- | --- | --- |
+| <img src="https://github.com/hidecard.png?size=128" width="64" alt="hidecard"> | [hidecard](https://github.com/hidecard) | Creator and maintainer |
+| <img src="https://github.com/yhaocomputer-yit.png?size=128" width="64" alt="yhaocomputer-yit"> | [yhaocomputer-yit](https://github.com/yhaocomputer-yit) | Contributor |
+| <img src="https://github.com/AndreDisco.png?size=128" width="64" alt="AndreDisco"> | [AndreDisco](https://github.com/AndreDisco) | Contributor |
+| <img src="https://github.com/ARTA-MA.png?size=128" width="64" alt="ARTA-MA"> | [ARTA-MA](https://github.com/ARTA-MA) | Contributor |
+| <img src="https://github.com/manus-agent.png?size=128" width="64" alt="manus-agent"> | [manus-agent](https://github.com/manus-agent) | AI-assisted contributions |
+| <img src="https://avatars.githubusercontent.com/u/41898282?v=4&s=128" width="64" alt="github-actions[bot]"> | [github-actions[bot]](https://github.com/apps/github-actions) | Automation |
+| <img src="https://avatars.githubusercontent.com/in/1143301?v=4&s=128" width="64" alt="Copilot"> | [Copilot](https://github.com/apps/copilot-swe-agent) | AI-assisted contributions |
+| <img src="https://avatars.githubusercontent.com/in/8115157?v=4&s=128" width="64" alt="devin-ai-integration[bot]"> | [devin-ai-integration[bot]](https://github.com/apps/devin-ai-integration) | AI-assisted contributions |
+
+Full list: [CONTRIBUTORS.md](CONTRIBUTORS.md) · [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md).
+
+## Community and support
+
+- Questions and ideas: [GitHub Discussions](https://github.com/hidecard/zepa/discussions)
+- Bugs and feature requests: [GitHub Issues](https://github.com/hidecard/zepa/issues)
+- Announcements: [Discussions](https://github.com/hidecard/zepa/discussions/categories/announcements)
+- Try Zepa in the browser: [Zepa Studio](https://zepalang-dev.github.io/zepa-studio/)
 
 ## License
 
 Zepa is released under the [MIT License](LICENSE).
-
-## Contributors
-
-GitHub lists 8 contributors for this repository. Click an avatar to open that contributor's GitHub profile.<br><br><table><tr><td align="center"><a href="https://github.com/hidecard"><img src="https://github.com/hidecard.png?size=128" width="64" height="64" alt="@hidecard" /><br /><b>@hidecard</b></a><br />Creator and maintainer</td><td align="center"><a href="https://github.com/yhacomputer-yit"><img src="https://github.com/yhacomputer-yit.png?size=128" width="64" height="64" alt="@yhacomputer-yit" /><br /><b>@yhacomputer-yit</b></a><br />Contributor</td><td align="center"><a href="https://github.com/AndrewDisco"><img src="https://github.com/AndrewDisco.png?size=128" width="64" height="64" alt="@AndrewDisco" /><br /><b>@AndrewDisco</b></a><br />Contributor</td><td align="center"><a href="https://github.com/ARTA-MA"><img src="https://github.com/ARTA-MA.png?size=128" width="64" height="64" alt="@ARTA-MA" /><br /><b>@ARTA-MA</b></a><br />Contributor</td></tr><tr><td align="center"><a href="https://github.com/manus-agent"><img src="https://github.com/manus-agent.png?size=128" width="64" height="64" alt="@manus-agent" /><br /><b>@manus-agent</b></a><br />AI-assisted contributions</td><td align="center"><a href="https://github.com/apps/github-actions"><img src="https://avatars.githubusercontent.com/u/41898282?v=4&s=128" width="64" height="64" alt="@github-actions[bot]" /><br /><b>@github-actions[bot]</b></a><br />Automation</td><td align="center"><a href="https://github.com/apps/copilot-swe-agent"><img src="https://avatars.githubusercontent.com/in/1143301?v=4&s=128" width="64" height="64" alt="Copilot" /><br /><b>Copilot</b></a><br />AI-assisted contributions</td><td align="center"><a href="https://github.com/apps/devin-ai-integration"><img src="https://avatars.githubusercontent.com/in/811515?v=4&s=128" width="64" height="64" alt="@devin-ai-integration[bot]" /><br /><b>@devin-ai-integration[bot]</b></a><br />AI-assisted contributions</td></tr></table><br />Full contributor list: [CONTRIBUTORS.md](CONTRIBUTORS.md).
-
-## Community
-
-- **Roadmap:** [Discussion #28](https://github.com/hidecard/zepa/discussions/28)
-- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
-- **Code of conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- **Organization:** [ZepaLang-Dev](https://github.com/ZepaLang-Dev) — docs and Zepa Studio
-
-## Support
-
-See [SUPPORT.md](SUPPORT.md) for where to ask questions, report bugs, or request features, and [SECURITY.md](SECURITY.md) for security reports. GitHub Sponsors profiles are listed in [.github/FUNDING.yml](.github/FUNDING.yml) (`ZepaLang-Dev`, `hidecard`); sponsorship approval may still be pending review.
-
-## Status sync (2026-12-27)
-
-Master now includes the B4 seed-try fix + mega-8, mega-9 self-host M1, the while-else fixture fix, and the seed CLI usage fix, on top of the v2.13.0 release line. Honest CI status: the last fully green scheduled run was #1303 (2026-12-26), which predates those changes; runs #1305-#1308 did not pass, so the newer test claims (434/436) are not yet CI-verified. B4 certification remains the acceptance contract earned under the former Zap name; post-rename evidence is being re-earned in CI.
