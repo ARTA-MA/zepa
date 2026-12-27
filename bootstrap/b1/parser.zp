@@ -3855,6 +3855,12 @@ export fn legacy_expression(node):
 
         return {"entries": legacy_map_entries(node["entries"], 0, []), "kind": kind, "span": legacy_span}
 
+    if kind == "member":
+        return {"kind": kind, "name": node["name"], "span": legacy_span, "target": legacy_expression(node["target"])}
+
+    if kind == "await":
+        return {"kind": kind, "span": legacy_span, "value": legacy_expression(node["value"])}
+
     return node
 
 
