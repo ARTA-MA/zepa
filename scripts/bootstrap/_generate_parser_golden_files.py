@@ -7,9 +7,7 @@ import sys
 
 PARSER_DIR = "bootstrap/fixtures/parser"
 PYTHON_HOST = "host/zepa-parser-host/parser.py"
-SKIP_FIXTURES = {
-    "while_else_syntax.zp",
-}
+SKIP_FIXTURES = set()
 
 def run_parser(mode, fixture_path):
     with open(fixture_path, "rb") as f:

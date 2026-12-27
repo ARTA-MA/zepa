@@ -78,9 +78,9 @@ runner = (
     'import "bootstrap/b1/parser.zp"\n'
     'import "bootstrap/b2/typecheck_engine.zp"\n'
     "say parse_general(%s, \"we.zp\")\n"
-    "let good = parse_general(%s, \"we.zp\")\n"
+    "let good = from_json(parse_general(%s, \"we.zp\"))\n"
     'say b2c_check_program(good["ast"], "we.zp")["ok"]\n'
-    "let bad = parse_general(%s, \"we.zp\")\n"
+    "let bad = from_json(parse_general(%s, \"we.zp\"))\n"
     'say b2c_check_program(bad["ast"], "we.zp")["ok"]\n'
 ) % (json.dumps(DONE), json.dumps(DONE), json.dumps(BAD_ELSE))
 result = run_zepa(["run"], runner)
