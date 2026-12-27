@@ -41,6 +41,17 @@ awk -F, -v max_percent="$MAX_REGRESSION_PERCENT" '
         continue
       }
       suite=row[1]; iterations=row[2]; min=row[3]; mean=row[4]; p95=row[5]; max=row[6]; stddev=row[7]; variance=row[8]; cv=row[9]
+      # Internal consistency: an inconsistent summary (e.g. mean below
+      # min) must not pass by quoting a low mean/p95. Tolerances cover
+      # the 6-decimal rounding aggregate_benchmark.sh emits.
+      if (min > mean + 0.000001 || mean > max + 0.000001 || p95 < min - 0.000001 || p95 > max + 0.000001) {
+        fail(path ": inconsistent min/mean/p95/max for suite " suite)
+        continue
+      }
+      if (variance - stddev * stddev > 0.000002 || stddev * stddev - variance > 0.000002) {
+        fail(path ": variance is not stddev^2 for suite " suite)
+        continue
+      }
       if (suite !~ /^[A-Za-z0-9_-]+$/ || iterations !~ /^[1-9][0-9]*$/ || !valid_number(min) || !valid_number(mean) || !valid_number(p95) || !valid_number(max) || !valid_number(stddev) || !valid_number(variance) || !valid_number(cv)) {
         fail(path ": invalid values for suite " suite)
         continue

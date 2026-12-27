@@ -20,5 +20,12 @@ fi
 
 "$AUDIT_BIN" --version
 # Audit every locked graph CI audits; native-only missed host/zepa-host.
-"$AUDIT_BIN" audit --file native/Cargo.lock
-"$AUDIT_BIN" audit --file host/zepa-host/Cargo.lock
+# Every locked graph in the repo: native CLI, host, and the WASM
+# playground crate (native/wasm was previously unaudited anywhere).
+for lockfile in native/Cargo.lock host/zepa-host/Cargo.lock native/wasm/Cargo.lock; do
+  if [[ ! -f "$lockfile" ]]; then
+    echo "rustsec audit: missing lockfile: $lockfile" >&2
+    exit 1
+  fi
+  "$AUDIT_BIN" audit --file "$lockfile"
+done

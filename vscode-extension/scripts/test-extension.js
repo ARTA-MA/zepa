@@ -51,12 +51,20 @@ for (const requirement of [
   'textDocument/hover',
   'textDocument/rename',
   'textDocument/signatureHelp',
-  'textDocument/formatting'
+  'textDocument/formatting',
+  'textDocument/references',
+  'textDocument/documentHighlight',
+  'textDocument/documentSymbol',
+  'textDocument/prepareRename'
 ]) {
   if (!extensionSource.includes(requirement)) throw new Error(`extension is missing ${requirement}`);
 }
 if (!extensionSource.includes('registerSignatureHelpProvider') ||
-    !extensionSource.includes('registerDocumentFormattingEditProvider')) {
+    !extensionSource.includes('registerDocumentFormattingEditProvider') ||
+    !extensionSource.includes('registerReferenceProvider') ||
+    !extensionSource.includes('registerDocumentHighlightProvider') ||
+    !extensionSource.includes('registerDocumentSymbolProvider') ||
+    !extensionSource.includes('prepareRename')) {
   throw new Error('extension LSP providers are not registered');
 }
 if (!extensionSource.includes('zepa.runFile') || !extensionSource.includes('zepa.checkWorkspace')) {

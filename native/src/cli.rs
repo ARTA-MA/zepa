@@ -53,6 +53,8 @@ Usage:
                                       Remove unreferenced registry cache files
   zepa registry cache list [--json] [dir]
                                       List cached registry packages and sizes
+  zepa registry cache verify [--json] [dir]
+                                      Re-hash cached packages; fail on corruption
   zepa registry serve <root> [bind]     Serve an authenticated local registry
   zepa registry publish <url> <archive> <name> <ver> <sha256>
                                       Publish a verified package archive
@@ -2079,6 +2081,44 @@ fn list_registry_cache(cache: &Path) -> Result<Vec<RegistryCacheEntry>, String> 
     Ok(entries)
 }
 
+struct RegistryCacheVerification {
+    entry: RegistryCacheEntry,
+    actual_checksum: Option<String>,
+    error: Option<String>,
+}
+
+impl RegistryCacheVerification {
+    fn ok(&self) -> bool {
+        self.error.is_none()
+            && self
+                .actual_checksum
+                .as_deref()
+                .is_some_and(|actual| actual.eq_ignore_ascii_case(&self.entry.checksum))
+    }
+}
+
+/// Re-hash every cached artifact and compare against the checksum in
+/// its content-addressed filename, so cache corruption (truncated
+/// download, disk damage, manual edit) is found by audit instead of
+/// at install time. Read-only; a missing cache verifies empty.
+fn verify_registry_cache(cache: &Path) -> Result<Vec<RegistryCacheVerification>, String> {
+    Ok(list_registry_cache(cache)?
+        .into_iter()
+        .map(|entry| match std::fs::read(&entry.path) {
+            Ok(bytes) => RegistryCacheVerification {
+                actual_checksum: Some(crate::registry::sha256_hex(&bytes)),
+                error: None,
+                entry,
+            },
+            Err(error) => RegistryCacheVerification {
+                actual_checksum: None,
+                error: Some(format!("registry cache read failed: {error}")),
+                entry,
+            },
+        })
+        .collect())
+}
+
 pub fn run_cli(args: &[String]) {
     if args.len() == 2 && (args[1] == "--version" || args[1] == "-V") {
         println!("zepa {} (native)", env!("CARGO_PKG_VERSION"));
@@ -2637,8 +2677,9 @@ pub fn run_cli(args: &[String]) {
         && args.len() <= 6
         && args[1] == "registry"
         && args[2] == "cache"
-        && args[3] == "list"
+        && (args[3] == "list" || args[3] == "verify")
     {
+        let action = args[3].clone();
         let mut json_output = false;
         let mut dir = PathBuf::from(".");
         for argument in &args[4..] {
@@ -2649,16 +2690,88 @@ pub fn run_cli(args: &[String]) {
                 }
                 json_output = true;
             } else if argument.starts_with('-') {
-                eprintln!("Zepa registry error: unknown cache list option: {argument}");
+                eprintln!("Zepa registry error: unknown cache {action} option: {argument}");
                 process::exit(EXIT_USAGE_ERROR);
             } else if dir != Path::new(".") {
-                eprintln!("Zepa registry error: cache list accepts one project directory");
+                eprintln!("Zepa registry error: cache {action} accepts one project directory");
                 process::exit(EXIT_USAGE_ERROR);
             } else {
                 dir = PathBuf::from(argument);
             }
         }
         let cache = project_cache_root(&dir);
+        if action == "verify" {
+            match verify_registry_cache(&cache) {
+                Ok(results) => {
+                    let failed = results.iter().filter(|result| !result.ok()).count();
+                    if json_output {
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "ok": failed == 0,
+                                "command": "registry cache verify",
+                                "cache_root": cache.to_string_lossy().replace('\\', "/"),
+                                "verified": results.len() - failed,
+                                "failed": failed,
+                                "entries": results.iter().map(|result| serde_json::json!({
+                                    "name": result.entry.name,
+                                    "version": result.entry.version,
+                                    "checksum": result.entry.checksum,
+                                    "actual_checksum": result.actual_checksum,
+                                    "bytes": result.entry.bytes,
+                                    "path": result.entry.path.to_string_lossy().replace('\\', "/"),
+                                    "ok": result.ok(),
+                                    "error": result.error,
+                                })).collect::<Vec<_>>(),
+                            })
+                        );
+                    } else if results.is_empty() {
+                        println!("registry cache is empty: {}", cache.display());
+                    } else {
+                        for result in &results {
+                            if result.ok() {
+                                println!(
+                                    "ok {} {} {}",
+                                    result.entry.name, result.entry.version, result.entry.checksum
+                                );
+                            } else if let Some(error) = &result.error {
+                                println!(
+                                    "FAIL {} {} {}: {error}",
+                                    result.entry.name, result.entry.version, result.entry.checksum
+                                );
+                            } else {
+                                println!(
+                                    "FAIL {} {} expected {} got {}",
+                                    result.entry.name,
+                                    result.entry.version,
+                                    result.entry.checksum,
+                                    result.actual_checksum.as_deref().unwrap_or("?")
+                                );
+                            }
+                        }
+                        println!(
+                            "registry cache verify: {} ok, {failed} failed",
+                            results.len() - failed
+                        );
+                    }
+                    if failed > 0 {
+                        process::exit(EXIT_PROGRAM_FAILURE);
+                    }
+                }
+                Err(error) => {
+                    if json_output {
+                        println!(
+                            "{}",
+                            serde_json::json!({"ok": false, "command": "registry cache verify", "error": error})
+                        );
+                    } else {
+                        eprintln!("Zepa registry error: {error}");
+                    }
+                    process::exit(EXIT_PROGRAM_FAILURE);
+                }
+            }
+            return;
+        }
         match list_registry_cache(&cache) {
             Ok(entries) => {
                 let total_bytes: u64 = entries.iter().map(|entry| entry.bytes).sum();
@@ -3306,6 +3419,40 @@ mod tests {
             ]
         );
         assert!(super::list_registry_cache(&root.join("missing"))
+            .unwrap()
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn registry_cache_verify_detects_corruption() {
+        let root = std::env::temp_dir().join(format!("zepa-cache-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let good = b"good package bytes";
+        let good_checksum = crate::registry::sha256_hex(good);
+        let dir = root.join("json").join("0.1.0");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{good_checksum}.pkg")), good).unwrap();
+        // Filename claims a checksum the bytes do not have: corruption.
+        let bad_dir = root.join("log").join("1.0.0");
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        std::fs::write(bad_dir.join(format!("{}.pkg", "b".repeat(64))), b"tampered").unwrap();
+
+        let results = super::verify_registry_cache(&root).unwrap();
+        assert_eq!(results.len(), 2);
+        let json = results.iter().find(|r| r.entry.name == "json").unwrap();
+        assert!(json.ok());
+        assert_eq!(
+            json.actual_checksum.as_deref(),
+            Some(good_checksum.as_str())
+        );
+        let log = results.iter().find(|r| r.entry.name == "log").unwrap();
+        assert!(!log.ok());
+        assert_eq!(
+            log.actual_checksum.as_deref(),
+            Some(crate::registry::sha256_hex(b"tampered").as_str())
+        );
+        assert!(super::verify_registry_cache(&root.join("missing"))
             .unwrap()
             .is_empty());
         let _ = std::fs::remove_dir_all(&root);

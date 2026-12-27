@@ -639,13 +639,22 @@ impl AstParser {
                 }
                 crate::lexer::Token::Dot => {
                     self.advance();
-                    let member = match self.advance().token {
+                    let member_token = self.advance();
+                    let member = match member_token.token {
                         crate::lexer::Token::Name(name) => name,
                         other => {
                             return Err(format!("expected member name after '.', got {other:?}"))
                         }
                     };
                     let target_span = expression.span.clone();
+                    // Member span covers target.member whole, like
+                    // call/index spans (was target-only length).
+                    // Extend after cloning the target span.
+                    expression.span.length = member_token
+                        .span
+                        .column
+                        .saturating_add(member_token.span.length)
+                        .saturating_sub(expression.span.column);
                     let target = Spanned::new(
                         std::mem::replace(&mut expression.node, Expr::Literal(Literal::None)),
                         target_span,
@@ -2211,6 +2220,15 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn member_span_covers_target_and_member() {
+        let expression = parse_expression("obj.name").expect("member parses");
+        assert_eq!(expression.span.column, 1);
+        assert_eq!(expression.span.length, 8);
+        let chained = parse_expression("a.b.c").expect("chained member parses");
+        assert_eq!(chained.span.length, 5);
     }
 
     #[test]

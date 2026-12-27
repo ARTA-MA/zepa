@@ -14,7 +14,10 @@ This extension adds first-class `.zp` editing support for the Zepa programming l
 | Hover | Shows LSP documentation for functions, classes, modules, imports, and bindings. |
 | Go to definition | Resolves top-level Zepa declarations through the LSP definition provider. |
 | Workspace symbols | Makes Zepa declarations searchable through VS Code symbol search. |
-| Rename | Resolves file-local lexical bindings, including parameters, closures, shadowing, and import aliases; cross-file rename remains unsupported. |
+| Rename | Resolves file-local lexical bindings, including parameters, closures, shadowing, and import aliases; cross-file rename remains unsupported. `prepareRename` explains why F2 is unavailable on builtins/keywords instead of failing after typing. |
+| Find references | Lists every use of the binding at the cursor (same scope resolution as rename; member access `box.value` and shadowed bindings excluded), with declaration included or excluded per request. |
+| Document highlights | Highlights the declaration (write) and uses (read) of the binding at the cursor. |
+| Outline | Document symbols (functions, classes, bindings, nested declarations) in the VS Code Outline view and breadcrumbs. |
 | Snippets | Includes functions, loops, conditionals, `try`/`catch`, imports, `main`, and `raise`. |
 | Diagnostics | Receives `textDocument/publishDiagnostics` from the Zepa LSP and retains CLI JSON checking as a fallback. |
 | Run current file | Runs `zepa run <file.zp>` in the integrated terminal or Output panel. |
@@ -22,7 +25,7 @@ This extension adds first-class `.zp` editing support for the Zepa programming l
 
 ## Marketplace installation
 
-The official **Zepa Language Support v2.2.0** extension is available from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=ArkarYan.zap-language-support). This repository's canonical distributable source is the `vscode-extension/` directory. Install it from a terminal with:
+The official **Zepa Language Support** extension is available from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=ArkarYan.zap-language-support). This repository's canonical distributable source is the `vscode-extension/` directory. Install it from a terminal with:
 
 ```bash
 code --install-extension ArkarYan.zap-language-support
@@ -52,8 +55,8 @@ The Command Palette provides **Zepa: Run Current File**, **Zepa: Check Workspace
 }
 ```
 
-The LSP client uses standard `Content-Length` JSON-RPC framing and supports initialize, document open/change/close, completion, signature help, hover, definition, rename, document formatting, workspace symbols, and publish-diagnostics notifications. Signature help is triggered after `(` and `,`; document formatting is available through **Format Document** and **Format Selection** where supported by VS Code. Diagnostics are intentionally bounded by the native LSP and CLI and are refreshed after edits with a short debounce. The extension does not reimplement the Zepa parser; it consumes the CLI's stable JSON diagnostic boundary, which keeps editor behavior aligned with command-line behavior. Workspace indexing is capped at 256 documents, 32 import levels, and 32 MiB of source text. The native LSP currently exposes file-local rename only; review edits before automated refactoring.
+The LSP client uses standard `Content-Length` JSON-RPC framing and supports initialize, document open/change/close, completion, signature help, hover, definition, rename with prepareRename, references, document highlights, document symbols, document formatting, workspace symbols, and publish-diagnostics notifications. Signature help is triggered after `(` and `,`; document formatting is available through **Format Document** and **Format Selection** where supported by VS Code. Diagnostics are intentionally bounded by the native LSP and CLI and are refreshed after edits with a short debounce. The extension does not reimplement the Zepa parser; it consumes the CLI's stable JSON diagnostic boundary, which keeps editor behavior aligned with command-line behavior. Workspace indexing is capped at 256 documents, 32 import levels, and 32 MiB of source text. The native LSP currently exposes file-local rename only; review edits before automated refactoring.
 
 ## Development
 
-Run `node scripts/test-extension.js` to validate the v2.2.0 manifest, canonical grammar, snippets, and extension JavaScript. Run `node scripts/package-extension.js` to create a repository-local `.vsix` package under `dist/`; the resulting archive is the release candidate produced from this canonical directory.
+Run `node scripts/test-extension.js` to validate the manifest (version kept in lockstep with the native CLI), canonical grammar, snippets, and extension JavaScript. Run `node scripts/package-extension.js` to create a repository-local `.vsix` package under `dist/`; the resulting archive is the release candidate produced from this canonical directory.

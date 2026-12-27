@@ -175,6 +175,33 @@ function startLsp(context) {
   }
 }
 
+
+function lspRange(range) {
+  return new vscode.Range(
+    range.start.line, range.start.character, range.end.line, range.end.character
+  );
+}
+
+function lspLocations(result) {
+  if (!result) return undefined;
+  const locations = Array.isArray(result) ? result : [result];
+  return locations.map(location => new vscode.Location(
+    vscode.Uri.parse(location.uri), lspRange(location.range)
+  ));
+}
+
+function documentSymbol(symbol) {
+  const item = new vscode.DocumentSymbol(
+    symbol.name || '',
+    symbol.detail || '',
+    symbol.kind || vscode.SymbolKind.Namespace,
+    lspRange(symbol.range),
+    lspRange(symbol.selectionRange || symbol.range)
+  );
+  item.children = (symbol.children || []).map(documentSymbol);
+  return item;
+}
+
 function activate(context) {
   context.subscriptions.push(diagnosticCollection);
   context.subscriptions.push(vscode.commands.registerCommand('zepa.runFile', runCurrentFile));
@@ -282,6 +309,19 @@ function activate(context) {
     }
   }));
   context.subscriptions.push(vscode.languages.registerRenameProvider('zepa', {
+    prepareRename(document, position) {
+      if (!lspClient || !lspClient.started) return undefined;
+      return lspClient.request('textDocument/prepareRename', {
+        textDocument: { uri: document.uri.toString() },
+        position: { line: position.line, character: position.character }
+      }).then(result => {
+        if (!result) return undefined;
+        const range = result.range || result;
+        return { range: lspRange(range), placeholder: result.placeholder || document.getText(lspRange(range)) };
+      });
+      // No catch: the server error message is how VS Code explains
+      // why F2 is unavailable (builtin, keyword, nothing there).
+    },
     provideRenameEdits(document, position, newName) {
       if (!lspClient || !lspClient.started) return undefined;
       return lspClient.request('textDocument/rename', {
@@ -304,6 +344,38 @@ function activate(context) {
         }
         return workspaceEdit;
       }).catch(() => undefined);
+    }
+  }));
+  context.subscriptions.push(vscode.languages.registerReferenceProvider('zepa', {
+    provideReferences(document, position, context) {
+      if (!lspClient || !lspClient.started) return undefined;
+      return lspClient.request('textDocument/references', {
+        textDocument: { uri: document.uri.toString() },
+        position: { line: position.line, character: position.character },
+        context: { includeDeclaration: context.includeDeclaration }
+      }).then(lspLocations).catch(() => undefined);
+    }
+  }));
+  context.subscriptions.push(vscode.languages.registerDocumentHighlightProvider('zepa', {
+    provideDocumentHighlights(document, position) {
+      if (!lspClient || !lspClient.started) return undefined;
+      return lspClient.request('textDocument/documentHighlight', {
+        textDocument: { uri: document.uri.toString() },
+        position: { line: position.line, character: position.character }
+      }).then(result => (result || []).map(highlight => new vscode.DocumentHighlight(
+        lspRange(highlight.range),
+        highlight.kind === 3
+          ? vscode.DocumentHighlightKind.Write
+          : vscode.DocumentHighlightKind.Read
+      ))).catch(() => undefined);
+    }
+  }));
+  context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider('zepa', {
+    provideDocumentSymbols(document) {
+      if (!lspClient || !lspClient.started) return [];
+      return lspClient.request('textDocument/documentSymbol', {
+        textDocument: { uri: document.uri.toString() }
+      }).then(result => (result || []).map(documentSymbol)).catch(() => []);
     }
   }));
   context.subscriptions.push(vscode.languages.registerWorkspaceSymbolProvider('zepa', {

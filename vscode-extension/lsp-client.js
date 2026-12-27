@@ -35,6 +35,10 @@ class ZepaLspClient {
           definition: {},
           signatureHelp: {},
           formatting: {},
+          references: {},
+          documentHighlight: {},
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          rename: { prepareSupport: true },
           publishDiagnostics: {}
         },
         workspace: { symbol: {} }

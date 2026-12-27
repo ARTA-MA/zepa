@@ -179,6 +179,17 @@ fi
 cpu_model=$(sanitize_value "$cpu_model")
 os_release=$(sanitize_value "$os_release")
 git_commit=$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || printf 'unknown')
+# A dirty tree builds a binary that HEAD does not describe; record it so
+# provenance never attributes dirty-tree timings to the clean commit.
+if git -C "$ROOT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [[ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]]; then
+    git_dirty=true
+  else
+    git_dirty=false
+  fi
+else
+  git_dirty=unknown
+fi
 rust_version=$(rustc --version)
 cargo_version=$(cargo --version)
 binary_sha256=$(sha256_file "$BIN")
@@ -193,6 +204,7 @@ write_provenance() {
     printf 'status\t%s\n' "$status"
     printf 'generated_at_utc\t%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     printf 'git_commit\t%s\n' "$git_commit"
+    printf 'git_dirty\t%s\n' "$git_dirty"
     printf 'target_triple\t%s\n' "$host_target"
     printf 'runner_os\t%s\n' "$(sanitize_value "$runner_os")"
     printf 'os_release\t%s\n' "$os_release"

@@ -130,7 +130,9 @@ def _stmt_json(node: dict, line_number: int = 0) -> str:
     if kind == "try_catch":
         body_str = '{"statements":[' + ",".join(_stmt_json(s) for s in node.get("body", {}).get("statements", [])) + ']}'
         catch_str = '{"statements":[' + ",".join(_stmt_json(s) for s in node.get("catch_body", {}).get("statements", [])) + ']}'
-        return '{"body":' + body_str + ',"catch_body":' + catch_str + ',"kind":"try_catch","span":' + span_str + "}"
+        binding = node.get("binding")
+        binding_str = "null" if binding is None else _quoted(binding)
+        return '{"binding":' + binding_str + ',"body":' + body_str + ',"catch_body":' + catch_str + ',"kind":"try_catch","span":' + span_str + "}"
     if kind == "function":
         params = node.get("params", [])
         params_str = ",".join(
@@ -188,7 +190,7 @@ def _stmt_json(node: dict, line_number: int = 0) -> str:
     if kind == "import":
         alias = node.get("alias")
         alias_str = "null" if alias is None else _quoted(alias)
-        return '{"explicit":' + ("true" if node.get("explicit", False) else "false") + ',"kind":"import","path":' + _quoted(node.get("path", "")) + ',"span":' + span_str + "}"
+        return '{"alias":' + alias_str + ',"explicit":' + ("true" if node.get("explicit", False) else "false") + ',"kind":"import","path":' + _quoted(node.get("path", "")) + ',"span":' + span_str + "}"
     if kind == "type_alias":
         type_params = node.get("type_params", [])
         return '{"kind":"type_alias","name":' + _quoted(node.get("name", "")) + ',"span":' + span_str + ',"target":' + _quoted(node.get("target", "")) + ',"type_params":[' + ('"' + '","'.join(type_params) + '"' if type_params else '') + ']}}'
@@ -212,12 +214,22 @@ def _diagnostics_json(diagnostics: list[dict], source_name: str) -> str:
 
 def _find_top_level(value: str, char: str):
     depth = 0
+    in_string = False
+    string_char = ""
     i = 0
     while i < len(value):
         ch = value[i]
-        if ch == char and depth == 0:
+        if in_string:
+            if ch == "\\":
+                i += 1
+            elif ch == string_char:
+                in_string = False
+        elif ch in ('"', "'"):
+            in_string = True
+            string_char = ch
+        elif ch == char and depth == 0:
             return i
-        if ch in "([{":
+        elif ch in "([{":
             depth += 1
         elif ch in ")]}":
             depth -= 1
@@ -262,6 +274,54 @@ def _split_top_level(value: str, sep: str):
         i += 1
     if current:
         parts.append(current)
+    return parts
+
+
+def _split_top_level_offsets(value: str, sep: str):
+    """_split_top_level with each part's offset in `value`.
+
+    Span parity: arguments/elements/entries after the first were
+    rebased to the first part's column because the plain splitter
+    discards where each part started.
+    """
+    parts = []
+    current = ""
+    start = 0
+    depth = 0
+    in_string = False
+    string_char = ""
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if in_string:
+            current += ch
+            if ch == "\\" and i + 1 < len(value):
+                i += 1
+                current += value[i]
+            elif ch == string_char:
+                in_string = False
+                string_char = ""
+        elif ch in ("\"", "'"):
+            in_string = True
+            string_char = ch
+            current += ch
+        elif ch in "([{":
+            depth += 1
+            current += ch
+        elif ch in ")]}":
+            depth -= 1
+            current += ch
+        elif ch == sep[0] and depth == 0 and value[i:i + len(sep)] == sep:
+            parts.append((current, start))
+            current = ""
+            i += len(sep)
+            start = i
+            continue
+        else:
+            current += ch
+        i += 1
+    if current:
+        parts.append((current, start))
     return parts
 
 
@@ -360,6 +420,22 @@ def _split_params(param_str: str):
     return parts
 
 
+def _unescape_text(raw: str) -> str:
+    """Rust lexer escape set: n/t/r/quote/backslash, other = itself."""
+    out = []
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "\\" and i + 1 < len(raw):
+            esc = raw[i + 1]
+            out.append({"n": "\n", "t": "\t", "r": "\r"}.get(esc, esc))
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _parse_expression_str(raw: str, start_column: int = 1):
     if not raw or not raw.strip():
         return {"kind": "name", "name": raw.strip(), "span": _span(1, start_column, len(raw))}
@@ -386,26 +462,54 @@ def _parse_expression_str(raw: str, start_column: int = 1):
                 }
 
     if value.startswith("[") and value.endswith("]"):
-        inner = value[1:-1].strip()
+        inner = value[1:-1]
         elements = []
-        if inner:
-            for part in _split_top_level(inner, ","):
-                elements.append(_parse_expression_str(part.strip(), start_column + 1))
+        if inner.strip():
+            for part, offset in _split_top_level_offsets(inner, ","):
+                lead = len(part) - len(part.lstrip())
+                elements.append(_parse_expression_str(part.strip(), start_column + 1 + offset + lead))
         return {"kind": "list", "elements": elements, "span": _span(1, start_column, len(value))}
 
     if value.startswith("{") and value.endswith("}"):
-        inner = value[1:-1].strip()
+        inner = value[1:-1]
         entries = []
-        if inner:
-            for part in _split_top_level(inner, ","):
-                part = part.strip()
+        if inner.strip():
+            for raw_part, offset in _split_top_level_offsets(inner, ","):
+                lead = len(raw_part) - len(raw_part.lstrip())
+                part = raw_part.strip()
+                entry_column = start_column + 1 + offset + lead
                 if ":" in part:
                     colon_idx = _find_top_level(part, ":")
                     if colon_idx is not None:
-                        key = _parse_expression_str(part[:colon_idx].strip(), start_column + 1)
-                        val = _parse_expression_str(part[colon_idx + 1:].strip(), start_column + colon_idx + 2)
+                        key = _parse_expression_str(part[:colon_idx].strip(), entry_column)
+                        value_text = part[colon_idx + 1:]
+                        value_lead = len(value_text) - len(value_text.lstrip())
+                        val = _parse_expression_str(value_text.strip(), entry_column + colon_idx + 1 + value_lead)
                         entries.append({"key": key, "value": val})
         return {"kind": "map", "entries": entries, "span": _span(1, start_column, len(value))}
+
+    # Binary levels BEFORE await/not/negate prefixes: Rust prefix
+    # operand is parse_expression(7) (postfix only), so
+    # `await y + 1` is `(await y) + 1` and `not y and z` is
+    # `(not y) and z`. Splitting at the last top-level operator
+    # of each level also gives Rust left-associativity and is
+    # string/depth aware (`"a and b"`, `f(1 + 2)` never split).
+    for level in [
+        [(" or ", "or")],
+        [(" and ", "and")],
+        [(" <= ", "less_equal"), (" >= ", "greater_equal"), (" == ", "equal"), (" != ", "not_equal"), (" < ", "less"), (" > ", "greater")],
+        [(" + ", "add"), (" - ", "subtract")],
+        [(" * ", "multiply"), (" / ", "divide"), (" % ", "remainder")],
+    ]:
+        found = _find_last_top_level_op(value, level)
+        if found is not None:
+            index, op, op_name = found
+            left = _parse_expression_str(value[:index], start_column)
+            right = _parse_expression_str(value[index + len(op):], start_column + index + len(op))
+            left_span = left.get("span", _span(1, start_column, 0))
+            right_span = right.get("span", _span(1, start_column, 0))
+            bin_span = _span(1, left_span["column"], right_span["column"] + right_span["length"] - left_span["column"])
+            return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
 
     if value.startswith("await "):
         operand_text = value[6:].strip()
@@ -432,8 +536,16 @@ def _parse_expression_str(raw: str, start_column: int = 1):
             break
         depth = 0
         balanced = True
+        in_string = False
+        string_char = ""
         for ch in inner:
-            if ch == "(":
+            if in_string:
+                if ch == string_char:
+                    in_string = False
+            elif ch in ('"', "'"):
+                in_string = True
+                string_char = ch
+            elif ch == "(":
                 depth += 1
             elif ch == ")":
                 depth -= 1
@@ -451,46 +563,6 @@ def _parse_expression_str(raw: str, start_column: int = 1):
     if last_inner_node is not None:
         return last_inner_node
 
-    for op, op_name, op_len in [(" or ", "or", 4), (" and ", "and", 5)]:
-        if op in value:
-            parts = _split_top_level(value, op)
-            if len(parts) == 2:
-                left = _parse_expression_str(parts[0].strip(), start_column)
-                right = _parse_expression_str(parts[1].strip(), start_column + len(parts[0]) + op_len)
-                left_span = left.get("span", _span(1, start_column, 0))
-                right_span = right.get("span", _span(1, start_column, 0))
-                bin_span = _span(1, start_column, right_span["column"] + right_span["length"] - start_column)
-                return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
-
-    for op, op_name, op_len in [(" <= ", "less_equal", 4), (" >= ", "greater_equal", 4), (" == ", "equal", 4), (" != ", "not_equal", 4), (" < ", "less", 3), (" > ", "greater", 3)]:
-        if op in value:
-            parts = value.split(op, 1)
-            if len(parts) == 2:
-                left = _parse_expression_str(parts[0].strip(), start_column)
-                right = _parse_expression_str(parts[1].strip(), start_column + len(parts[0]) + op_len)
-                left_span = left.get("span", _span(1, start_column, 0))
-                right_span = right.get("span", _span(1, start_column, 0))
-                bin_span = _span(1, start_column, right_span["column"] + right_span["length"] - start_column)
-                return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
-
-    # Additive and multiplicative levels are left-associative like
-    # the Rust reference: split at the LAST top-level operator of
-    # the level, so `3 / 7 % 2` is `(3 / 7) % 2`, not `3 / (7 % 2)`.
-    for level in [
-        [(" + ", "add"), (" - ", "subtract")],
-        [(" * ", "multiply"), (" / ", "divide"), (" % ", "remainder")],
-    ]:
-        found = _find_last_top_level_op(value, level)
-        if found is not None:
-            index, op, op_name = found
-            left_text = value[:index]
-            right_text = value[index + len(op):]
-            left = _parse_expression_str(left_text, start_column)
-            right = _parse_expression_str(right_text, start_column + index + len(op))
-            right_span = right.get("span", _span(1, start_column, 0))
-            bin_span = _span(1, start_column, right_span["column"] + right_span["length"] - start_column)
-            return {"kind": "binary", "left": left, "op": op_name, "right": right, "span": bin_span}
-
     result = _parse_postfix_str(value, start_column)
     if result.get("kind") != "name" or result.get("name") != value:
         return result
@@ -502,19 +574,22 @@ def _parse_expression_str(raw: str, start_column: int = 1):
     if value == "none":
         return {"kind": "literal", "literal_kind": "none", "span": _span(1, start_column, 4), "value": None}
     if value.startswith("\"") and value.endswith("\""):
-        return {"kind": "literal", "literal_kind": "text", "span": _span(1, start_column, len(value)), "value": value[1:-1]}
+        return {"kind": "literal", "literal_kind": "text", "span": _span(1, start_column, len(value)), "value": _unescape_text(value[1:-1])}
     if value.startswith("'") and value.endswith("'"):
-        return {"kind": "literal", "literal_kind": "text", "span": _span(1, start_column, len(value)), "value": value[1:-1]}
+        return {"kind": "literal", "literal_kind": "text", "span": _span(1, start_column, len(value)), "value": _unescape_text(value[1:-1])}
     if _is_numeric(value):
         return {"kind": "literal", "literal_kind": "number", "span": _span(1, start_column, len(value)), "value": int(value)}
     if "." in value and not _is_numeric(value.split(".")[0]):
         parts = value.split(".")
         if len(parts) > 1 and parts[0].strip():
             target = {"kind": "name", "name": parts[0].strip(), "span": _span(1, start_column, len(parts[0]))}
+            consumed = len(parts[0])
             for p in parts[1:]:
                 p = p.strip()
                 if p:
-                    member_span = _span(1, start_column + value.index("." + p), len(p) + 1)
+                    consumed += 1 + len(p)
+                    # Rust/owned member span covers target.member whole.
+                    member_span = _span(1, start_column, consumed)
                     target = {"kind": "member", "member": p, "span": member_span, "target": target}
             return target
     return {"kind": "name", "name": value, "span": _span(1, start_column, len(value))}
@@ -527,20 +602,24 @@ def _parse_postfix_str(value: str, start_column: int):
     open_paren = _find_top_level(value, "(")
     if open_paren is not None and value.endswith(")"):
         callee_str = value[:open_paren].strip()
-        args_str = value[open_paren + 1:-1].strip()
+        args_str = value[open_paren + 1:-1]
         callee = _parse_expression_str(callee_str, start_column)
         args = []
-        if args_str:
-            for arg in _split_top_level(args_str, ","):
-                arg = arg.strip()
+        if args_str.strip():
+            for raw_arg, offset in _split_top_level_offsets(args_str, ","):
+                lead = len(raw_arg) - len(raw_arg.lstrip())
+                arg = raw_arg.strip()
+                arg_column = start_column + open_paren + 1 + offset + lead
                 if "=" in arg and not arg.startswith("{"):
                     eq_idx = _find_top_level(arg, "=")
-                    if eq_idx is not None:
+                    if eq_idx is not None and arg[eq_idx:eq_idx + 2] != "==":
                         name = arg[:eq_idx].strip()
-                        val = _parse_expression_str(arg[eq_idx + 1:].strip(), start_column + eq_idx + 1)
+                        value_text = arg[eq_idx + 1:]
+                        value_lead = len(value_text) - len(value_text.lstrip())
+                        val = _parse_expression_str(value_text.strip(), arg_column + eq_idx + 1 + value_lead)
                         args.append({"kind": "named", "name": name, "value": val})
                         continue
-                val = _parse_expression_str(arg, start_column + open_paren + 1)
+                val = _parse_expression_str(arg, arg_column)
                 args.append({"kind": "positional", "value": val})
         call_span = _span(1, start_column, len(value))
         return {"args": args, "callee": callee, "kind": "call", "span": call_span}
@@ -559,34 +638,17 @@ def _parse_postfix_str(value: str, start_column: int):
         target_str = value[:dot_idx].strip()
         member_str = value[dot_idx + 1:].strip()
         target = _parse_expression_str(target_str, start_column)
-        member_span = _span(1, start_column + dot_idx, len(member_str) + 1)
+        member_span = _span(1, start_column, len(value))
         return {"kind": "member", "member": member_str, "span": member_span, "target": target}
 
     return {"kind": "name", "name": value, "span": _span(1, start_column, len(value))}
 
 
 def _fix_await_span(node, line_number):
-    """Owned parser rebases await (and its operand) to the statement
-    line; other expression spans stay expression-relative (line 1).
-    Mirror that exactly so host/owned ASTs diff clean."""
-    if isinstance(node, dict):
-        if node.get("kind") == "await":
-            def _set_line(n):
-                if isinstance(n, dict):
-                    if isinstance(n.get("span"), dict):
-                        n["span"]["line"] = line_number
-                    for v in n.values():
-                        _set_line(v)
-                elif isinstance(n, list):
-                    for v in n:
-                        _set_line(v)
-            _set_line(node)
-            return node
-        for v in node.values():
-            _fix_await_span(v, line_number)
-    elif isinstance(node, list):
-        for v in node:
-            _fix_await_span(v, line_number)
+    """Expression spans are expression-relative (line 1) on the
+    Rust reference, await included; no rebasing. (Owned parser
+    rebases expression lines to the statement line -- declared
+    span-convention residual, not mirrored here.)"""
     return node
 
 
@@ -646,13 +708,77 @@ def _parse_simple_stmt(keyword: str, rest: str, line_number: int, body_column: i
     return {"kind": "expression", "span": _span(line_number, body_column, len(keyword) + 1 + len(rest.strip())), "value": value}
 
 
+def _strip_fn_prefixes(trimmed: str):
+    """(rest, is_async, visibility, exported) for fn headers.
+
+    Prefixes may combine (`export async fn`, `private async fn`
+    methods); previously only bare/async at top level dispatched,
+    so visibility/async class methods fell through to expression
+    statements, diverging from Rust/owned.
+    """
+    is_async = False
+    visibility = "public"
+    exported = False
+    rest = trimmed
+    changed = True
+    while changed:
+        changed = False
+        for prefix in ("export ", "public ", "private ", "protected ", "async "):
+            if rest.startswith(prefix):
+                if prefix == "export ":
+                    exported = True
+                elif prefix == "async ":
+                    is_async = True
+                else:
+                    visibility = prefix.strip()
+                rest = rest[len(prefix):].lstrip()
+                changed = True
+    return rest, is_async, visibility, exported
+
+
+def _is_function_header(trimmed: str) -> bool:
+    rest, _, _, _ = _strip_fn_prefixes(trimmed)
+    return rest.startswith("fn ")
+
+
 def _parse_function_header(trimmed: str, line_number: int, body_column: int = 1):
-    is_async = trimmed.startswith("async fn ")
-    header = trimmed[len("async fn "):] if is_async else trimmed[3:]
-    name = header.split("(")[0].strip() if "(" in header else header.strip()
+    rest, is_async, visibility, exported = _strip_fn_prefixes(trimmed)
+    header = rest[3:] if rest.startswith("fn ") else rest
+    raw_name = header.split("(")[0].strip() if "(" in header else header.strip()
+    name = raw_name
+    type_params = []
+    constraints = []
+    if "<" in raw_name and raw_name.endswith(">"):
+        name = raw_name.split("<", 1)[0].strip()
+        inner = raw_name[len(name) + 1:-1]
+        for candidate in _split_params(inner):
+            candidate = candidate.strip()
+            if not candidate:
+                continue
+            if ":" in candidate:
+                param, bound = candidate.split(":", 1)
+                type_params.append(param.strip())
+                constraints.append({"bound": bound.strip(), "parameter": param.strip()})
+            elif " extends " in candidate:
+                param, bound = candidate.split(" extends ", 1)
+                type_params.append(param.strip())
+                constraints.append({"bound": bound.strip(), "parameter": param.strip()})
+            else:
+                type_params.append(candidate)
     params = []
     if "(" in header and ")" in header:
-        param_str = header.split("(", 1)[1].split(")", 1)[0]
+        open_idx = header.index("(")
+        depth = 0
+        close_idx = len(header) - 1
+        for j in range(open_idx, len(header)):
+            if header[j] == "(":
+                depth += 1
+            elif header[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    close_idx = j
+                    break
+        param_str = header[open_idx + 1:close_idx]
         for p in _split_params(param_str):
             p = p.strip()
             if not p:
@@ -673,22 +799,23 @@ def _parse_function_header(trimmed: str, line_number: int, body_column: int = 1)
                 params.append({"annotation": None, "default": default, "name": p})
     return_type = None
     if "->" in header:
-        rt = header.split("->")[1].strip()
+        rt = header.split("->", 1)[1].strip()
         if rt.endswith(":"):
             rt = rt[:-1]
         return_type = rt.strip()
     header_len = len(trimmed)
     return {
         "body": {"statements": []},
-        "exported": False,
+        "constraints": constraints,
+        "exported": exported,
         "is_async": is_async,
         "kind": "function",
         "name": name,
         "params": params,
         "return_type": return_type,
         "span": _span(line_number, body_column, header_len),
-        "type_params": [],
-        "visibility": "public",
+        "type_params": type_params,
+        "visibility": visibility,
     }
 
 
@@ -744,7 +871,8 @@ def _parse_line_statement(line: str, line_number: int, body_column: int, lines: 
         parts = rest.split(" as ", 1)
         path = parts[0].strip()
         alias = parts[1].strip() if len(parts) > 1 else None
-        return {"explicit": alias is not None, "kind": "import", "path": path, "span": _span(line_number, body_column, len(trimmed)), "alias": alias}
+        # explicit = `import` keyword (vs `use`), Rust semantics.
+        return {"explicit": True, "kind": "import", "path": path.strip('"'), "span": _span(line_number, body_column, len(trimmed)), "alias": alias}
     if trimmed.startswith("module "):
         name = trimmed[7:].strip()
         return {"kind": "module", "name": name, "span": _span(line_number, body_column, len(trimmed))}
@@ -773,7 +901,7 @@ def _parse_line_statement(line: str, line_number: int, body_column: int, lines: 
     if trimmed == "try:":
         stmt, next_index = _parse_try_statement(trimmed, line_number, body_column, lines, line_index)
         return (stmt, next_index)
-    if trimmed.startswith("fn ") or trimmed.startswith("async fn "):
+    if _is_function_header(trimmed):
         stmt, next_index = _parse_function_statement(line, line_number, body_column, lines, line_index)
         return (stmt, next_index)
     if trimmed.startswith("class "):
@@ -881,7 +1009,7 @@ def _parse_for_statement(trimmed: str, line_number: int, body_column: int, lines
 def _parse_try_statement(trimmed: str, line_number: int, body_column: int, lines: list[str], line_index: int):
     header_len = len(trimmed)
     header_indent = _indent_width(lines[line_index])
-    stmt = {"body": {"statements": []}, "catch_body": {"statements": []}, "kind": "try_catch", "span": _span(line_number, body_column, header_len)}
+    stmt = {"binding": None, "body": {"statements": []}, "catch_body": {"statements": []}, "kind": "try_catch", "span": _span(line_number, body_column, header_len)}
     next_index = line_index + 1
 
     if line_index + 1 < len(lines):
@@ -897,6 +1025,8 @@ def _parse_try_statement(trimmed: str, line_number: int, body_column: int, lines
                 catch_trimmed = catch_line.lstrip()
                 catch_indent = _indent_width(catch_line)
                 if (catch_trimmed.startswith("catch") or catch_trimmed == "catch:") and catch_indent == header_indent:
+                    binding_text = catch_trimmed[len("catch"):].strip().rstrip(":").strip()
+                    stmt["binding"] = binding_text or None
                     catch_result = _parse_block(lines, result["next"] + 1, catch_indent + 4)
                     stmt["catch_body"] = {"statements": catch_result["statements"]}
                     next_index = catch_result["next"]
@@ -1082,8 +1212,26 @@ def _parse_program(source: str, source_name: str):
         message = "expected '{}' at {}:{}".format(expected, line, column)
         return None, _diag(line, column, message)
 
+    # `3.14`: no float literal in the language; Rust reports
+    # expected member name after '.', got Number(14) with null
+    # line/column. Token sequence number-dot-number mirrors it
+    # (string contents are single text tokens, never matched).
+    for a, b, c in zip(token_list, token_list[1:], token_list[2:]):
+        if a.get("kind") == "number" and b.get("kind") == "dot" and c.get("kind") == "number":
+            return None, [{"code": "ZEPA-SYNTAX-001", "column": None, "help": "check the surrounding syntax and delimiters", "line": None, "message": "expected member name after '.', got Number({})".format(c.get("value")), "severity": "error", "source_name": source_name}]
+
     for i, line in enumerate(lines):
         trimmed = line.lstrip()
+        # Generic defaults (`fn f<T = number>`) are rejected by
+        # Rust and owned (all prefix forms); mirror the wording.
+        if _is_function_header(trimmed) and "<" in trimmed and "(" in trimmed:
+            raw_name = _strip_fn_prefixes(trimmed)[0][3:].split("(", 1)[0].strip()
+            if "<" in raw_name and raw_name.endswith(">"):
+                inner = raw_name[raw_name.index("<") + 1:-1]
+                for candidate in _split_params(inner):
+                    candidate = candidate.strip()
+                    if "=" in candidate:
+                        return None, [{"code": "ZEPA-SYNTAX-001", "column": 1, "help": "Review the surrounding syntax.", "kind": "SyntaxError", "line": i + 1, "message": "invalid generic type parameter '{}'".format(candidate), "notes": [], "severity": "error", "source_name": source_name}]
         if trimmed.startswith("let ") and "=" not in trimmed:
             return None, [{"code": "ZEPA-SYNTAX-001", "column": None, "help": "check the surrounding syntax and delimiters", "line": None, "message": "declaration expects '='", "severity": "error", "source_name": source_name}]
 

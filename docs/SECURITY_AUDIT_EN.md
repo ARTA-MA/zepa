@@ -4,6 +4,10 @@
 **Audited baseline:** v2.1 development line after the v2.1 lockfile/checksum work  
 **Assessment type:** Defensive source review, local build/test validation, and regression verification
 
+> Historical record: this audit and its verification table (236 native
+> tests) describe the v2.1-era baseline above, not the current release
+> line. Do not quote its counts as current; current status lives in
+> `docs/CURRENT_STATUS_EN.md`.
 ## Executive Summary
 
 The attached audit identified five findings in the public runtime surface. Three findings affected untrusted execution directly: arbitrary process execution, unrestricted filesystem/environment access, and SSRF/local-network access. Two additional findings concerned registry local-source trust and the absence of a true process deadline.

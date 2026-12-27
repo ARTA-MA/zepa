@@ -267,4 +267,16 @@ install + permission prompt / `remove` / `clean` / `publish --dry-run`၊
 contributor များအတွက် ဖွင့်ထားပြီး roadmap update ကို
 [Discussion #28](https://github.com/hidecard/zepa/discussions/28) တွင် ကြည့်နိုင်ပါသည်။
 
+Mega-batch 2 (master တင်ပြီးမှ): type-inference fix များ၊ diagnostics parity (CLI JSON/LSP တွင် `at L:C` အစစ်)၊ guest crypto (`sha256`၊ `hmac_sha256`၊ `base64url_*`၊ `constant_time_equals`) + SQLite (`db_open`/`db_exec`/`db_query`/`db_close`၊ capability-gated၊ workspace-confined) builtin များ။ Local verify: cargo test 402 passed၊ clippy clean။ Released v2.12.0 တွင် မပါသေး။
+
+## Contributors / ပံ့ပိုးသူများ
+
+<a href="https://github.com/hidecard"><img src="https://github.com/hidecard.png?size=80" width="48" height="48" alt="hidecard" title="hidecard (maintainer)" /></a>
+<a href="https://github.com/ARTA-MA"><img src="https://github.com/ARTA-MA.png?size=80" width="48" height="48" alt="ARTA-MA" title="ARTA-MA" /></a>
+<a href="https://github.com/AndrewDisco"><img src="https://github.com/AndrewDisco.png?size=80" width="48" height="48" alt="AndrewDisco" title="AndrewDisco" /></a>
+
+Merge ဖြစ်သော contribution တိုင်းကို [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md)
+နှင့် release notes တွင် credit ပေးပါသည်။ အစပြုရန်
+[`good first issue`](https://github.com/hidecard/zepa/labels/good%20first%20issue)
+မှ စတင်နိုင်ပါသည်။
 Mega-batch 2 (v2.13.0 တွင် ပါပြီး): type-inference fix များ၊ diagnostics parity (CLI JSON/LSP တွင် `at L:C` အစစ်)၊ guest crypto (`sha256`၊ `hmac_sha256`၊ `base64url_*`၊ `constant_time_equals`) + SQLite (`db_open`/`db_exec`/`db_query`/`db_close`၊ capability-gated၊ workspace-confined) builtin များ။ Registry CLI, elif, try/except runtime-error catch နှင့်အတူ v2.13.0 တွင် ပါပြီး။

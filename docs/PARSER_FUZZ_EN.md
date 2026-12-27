@@ -22,7 +22,8 @@ sampled mutations.
 The libFuzzer targets under `native/fuzz/` (`parser_fuzz`, `json_fuzz`,
 `lockfile_fuzz`, `registry_fuzz`, `stdlib_fuzz`) are **not** run by CI:
 they need nightly Rust + `cargo-fuzz`, which the pinned 1.89 CI toolchain
-does not provide. Seed inputs live in `native/fuzz/corpus/<target>/`.
+does not provide. Seed inputs live in `native/fuzz/corpus/<target>/` (contract-checked by
+`scripts/test_fuzz_seed_corpus.sh`: >=2 non-empty seeds per target).
 `stdlib_fuzz` forces `ZEPA_UNTRUSTED=1` before executing fuzz input.
 Until a nightly fuzz job exists, the deterministic corpus above is the
 gate; do not claim continuous fuzzing.

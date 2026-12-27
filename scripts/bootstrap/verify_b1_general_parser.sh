@@ -44,7 +44,9 @@ else
 fi >"$out"
 grep -q '"kind":"zepa.ast"' "$out"
 grep -q '"kind":"zepa.diagnostics"' "$out"
-grep -q 'unsupported .while ... else. syntax' "$out"
+# while/else is supported since mega-9 (LANG-021); the mixed
+# source's else arm must appear as else_branch, not a diagnostic.
+grep -q '"else_branch"' "$out"
 grep -q 'invalid indentation' "$out"
 grep -q 'block requires an indented body' "$out"
 grep -q 'expected' "$out"

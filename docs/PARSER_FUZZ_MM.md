@@ -18,6 +18,14 @@ output ကိုပဲ စစ်တယ်။
 
 ## 3. Running
 `ZEPA_BIN` သတ်မှတ်ပြီး `scripts/bootstrap/verify_parser_fuzz.sh` run ပါ။
+`native/fuzz/` အောက် libFuzzer target များ (`parser_fuzz`, `json_fuzz`,
+`lockfile_fuzz`, `registry_fuzz`, `stdlib_fuzz`) ကို CI က **မ run ပါ**:
+nightly Rust + `cargo-fuzz` လိုပြီး pinned 1.89 CI toolchain က မပေးပါ။
+Seed input များ `native/fuzz/corpus/<target>/` တွင် ရှိပြီး
+`scripts/test_fuzz_seed_corpus.sh` က corpus contract ကို စစ်သည်။
+`stdlib_fuzz` က fuzz input execute မလုပ်မီ `ZEPA_UNTRUSTED=1` အတင်းထားသည်။
+Nightly fuzz job မရှိသေးသရွေ့ deterministic corpus ကသာ gate ဖြစ်ပြီး
+continuous fuzzing ဟု မပြောရ။
 Local exploration အတွက် `ZEPA_FUZZ_MUTATIONS`, `ZEPA_FUZZ_TIMEOUT`,
 `ZEPA_FUZZ_SEED` override လုပ်လို့ရတယ်၊ CI က default ပဲ သုံးတယ်။
 Checking က mutated code ကို ဘယ်တော့မှ execute မလုပ်ဘူး။

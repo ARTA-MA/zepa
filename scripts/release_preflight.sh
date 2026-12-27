@@ -18,7 +18,8 @@
 #   RUN_CARGO_CHECKS=1
 #                     Run fmt, clippy, check, and tests locally.
 #   RUN_CARGO_AUDIT=1
-#                     Run the modern cargo-audit gate against native/Cargo.lock.
+#                     Run the modern cargo-audit gate against every Cargo.lock
+#                     (native, host/zepa-host, native/wasm).
 #   SKIP_DEPLOYMENT_VALIDATION=1
 #                     Skip the deployment-policy validator, intended only for
 #                     source-only development environments.
@@ -223,6 +224,7 @@ check_release_files() {
     scripts/test_platform_archive.sh
     scripts/test_benchmark_regression.sh
     scripts/test_benchmark_provenance.sh
+    scripts/test_fuzz_seed_corpus.sh
     scripts/test_b2_typed_ir_benchmark.sh
     scripts/test_b3_ast_schema_compatibility.sh
     scripts/verify_b3_unified_evidence.sh

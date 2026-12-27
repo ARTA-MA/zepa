@@ -101,6 +101,10 @@ export fn rebase_expression_span(node, line_delta, column_delta):
 
         return {"args": arguments, "callee": rebase_expression_span(node["callee"], line_delta, column_delta), "kind": kind, "span": rebased, "type_args": node["type_args"]}
 
+    if kind == "member":
+
+        return {"kind": kind, "member": node["member"], "span": rebased, "target": rebase_expression_span(node["target"], line_delta, column_delta)}
+
     if kind == "index":
 
         return {"index": rebase_expression_span(node["index"], line_delta, column_delta), "kind": kind, "span": rebased, "target": rebase_expression_span(node["target"], line_delta, column_delta)}
@@ -243,7 +247,7 @@ export fn rebase_statement_spans(node, line_delta):
 
         if contains(json(node), "\"catch_binding\""):
 
-            return {"body": body, "catch_binding": node["catch_binding"], "catch_body": catch_body, "kind": kind, "span": rebased_span}
+            return {"binding": node["catch_binding"], "body": body, "catch_binding": node["catch_binding"], "catch_body": catch_body, "kind": kind, "span": rebased_span}
 
         return {"body": body, "catch_body": catch_body, "kind": kind, "span": rebased_span}
 
@@ -296,6 +300,53 @@ export fn number(raw, column):
 
 
 
+export fn unescape_text(raw):
+
+    # Rust lexer escape set: n/t/r/quote/backslash, other = itself.
+    let result = ""
+
+    let index = 0
+
+    while index < len(raw):
+
+        let ch = char_at(raw, index)
+
+        if ch == "\\" and index + 1 < len(raw):
+
+            let escaped = char_at(raw, index + 1)
+
+            if escaped == "n":
+
+                result = result + "\n"
+
+            else:
+
+                if escaped == "t":
+
+                    result = result + "\t"
+
+                else:
+
+                    if escaped == "r":
+
+                        result = result + "\r"
+
+                    else:
+
+                        result = result + escaped
+
+            index = index + 2
+
+        else:
+
+            result = result + ch
+
+            index = index + 1
+
+    return result
+
+
+
 export fn text(value, column, length):
 
     return {"kind": "literal", "literal_kind": "text", "span": span(1, column, length), "value": value}
@@ -343,21 +394,21 @@ export fn parse_expression(raw, start_column):
 
     if starts_with(value, "if ") and contains(value, " then ") and contains(value, " else "):
 
-        let then_parts = split(value, " then ")
+        let then_index = find_operator(value, " then ", 0)
 
-        if len(then_parts) >= 2:
+        if then_index != none:
 
-            let condition_text = trim(substring(then_parts[0], 3, len(then_parts[0])))
+            let else_index = find_operator(value, " else ", then_index + 6)
 
-            let value_parts = split(then_parts[1], " else ")
+            if else_index != none:
 
-            if len(value_parts) >= 2:
+                let condition_text = trim(substring(value, 3, then_index))
 
                 let condition = parse_expression(condition_text, start_column + 3)
 
-                let then_value = parse_expression(trim(value_parts[0]), start_column + len(then_parts[0]) + 6)
+                let then_value = parse_expression(trim(substring(value, then_index + 6, else_index)), start_column + then_index + 6)
 
-                let else_value = parse_expression(trim(value_parts[1]), start_column + len(then_parts[0]) + 6 + len(value_parts[0]) + 6)
+                let else_value = parse_expression(trim(substring(value, else_index + 6, len(value))), start_column + else_index + 6)
 
                 return {"condition": condition, "else_value": else_value, "kind": "conditional", "span": span(1, start_column, len(value)), "then_value": then_value}
 
@@ -368,6 +419,31 @@ export fn parse_expression(raw, start_column):
     if starts_with(value, "{") and ends_with(value, "}"):
 
         return parse_map(value, start_column)
+
+    # Binary levels before await/not prefixes: Rust prefix operand
+    # is parse_expression(7) (postfix only), so `await y + 1` is
+    # `(await y) + 1` and `not y and z` is `(not y) and z`.
+    # Last top-level operator per level gives Rust
+    # left-associativity (`1 - 2 + 3`, `3 / 7 % 2`); the finder
+    # is string/depth aware, so `"a, b"`, `"x and y"` and
+    # `f(1 + 2)` never split inside the literal/call.
+    let levels = [[[" or ", "or"]], [[" and ", "and"]], [[" <= ", "less_equal"], [" >= ", "greater_equal"], [" == ", "equal"], [" != ", "not_equal"], [" < ", "less"], [" > ", "greater"]], [[" + ", "add"], [" - ", "subtract"]], [[" * ", "multiply"], [" / ", "divide"], [" % ", "remainder"]]]
+
+    for level in levels:
+
+        let found = binary_level_split(value, level)
+
+        if len(found) > 0:
+
+            let operator_index = found[0]
+
+            let operator_text = found[1]
+
+            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
+
+            let right = parse_expression(trim(substring(value, operator_index + len(operator_text), len(value))), start_column + operator_index + len(operator_text))
+
+            return binary_expression(left, found[2], right)
 
     if starts_with(value, "await "):
 
@@ -401,172 +477,6 @@ export fn parse_expression(raw, start_column):
 
             return parse_expression(grouped_text, start_column + 1)
 
-    if contains(value, " or "):
-
-        let parts = split(value, " or ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 4, len(value))), start_column + len(parts[0]) + 4)
-
-        return binary_expression(left, "or", right)
-
-    if contains(value, " and "):
-
-        let parts = split(value, " and ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 5, len(value))), start_column + len(parts[0]) + 5)
-
-        return binary_expression(left, "and", right)
-
-    if starts_with(value, "(") and contains(value, ") * "):
-
-        let grouped_parts = split(value, ") * ")
-
-        if len(grouped_parts) == 2:
-
-            let grouped_text = trim(substring(grouped_parts[0], 1, len(grouped_parts[0])))
-
-            let grouped = parse_expression(grouped_text, start_column + 1)
-
-            let right = parse_expression(grouped_parts[1], start_column + len(grouped_parts[0]) + 4)
-
-            return {"kind": "binary", "left": grouped, "op": "multiply", "right": right, "span": span(1, start_column + 1, len(value) - 1)}
-
-    if contains(value, " <= "):
-
-        let parts = split(value, " <= ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 4, len(value))), start_column + len(parts[0]) + 4)
-
-        return binary_expression(left, "less_equal", right)
-
-    if contains(value, " >= "):
-
-        let parts = split(value, " >= ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 4, len(value))), start_column + len(parts[0]) + 4)
-
-        return binary_expression(left, "greater_equal", right)
-
-    if contains(value, " == "):
-
-        let parts = split(value, " == ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 4, len(value))), start_column + len(parts[0]) + 4)
-
-        return binary_expression(left, "equal", right)
-
-    if contains(value, " != "):
-
-        let parts = split(value, " != ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 4, len(value))), start_column + len(parts[0]) + 4)
-
-        return binary_expression(left, "not_equal", right)
-
-    if contains(value, " < "):
-
-        let parts = split(value, " < ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 3, len(value))), start_column + len(parts[0]) + 3)
-
-        return binary_expression(left, "less", right)
-
-    if contains(value, " > "):
-
-        let parts = split(value, " > ")
-
-        let left = parse_expression(parts[0], start_column)
-
-        let right = parse_expression(trim(substring(value, len(parts[0]) + 3, len(value))), start_column + len(parts[0]) + 3)
-
-        return binary_expression(left, "greater", right)
-
-    if contains(value, " - "):
-
-        let operator_index = find_operator(value, " - ", 0)
-
-        if operator_index != none:
-
-            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
-
-            let right = parse_expression(trim(substring(value, operator_index + 3, len(value))), start_column + operator_index + 3)
-
-            return binary_expression(left, "subtract", right)
-
-    if contains(value, " / ") and contains(value, " % "):
-
-        let div_parts = split(value, " / ")
-
-        let remainder_parts = split(div_parts[1], " % ")
-
-        let division = {"kind": "binary", "left": parse_expression(div_parts[0], start_column), "op": "divide", "right": parse_expression(remainder_parts[0], start_column + len(div_parts[0]) + 3), "span": span(1, start_column, len(div_parts[0]) + 3 + len(remainder_parts[0]))}
-
-        let remainder_right = parse_expression(remainder_parts[1], start_column + len(div_parts[0]) + 3 + len(remainder_parts[0]) + 3)
-
-        return {"kind": "binary", "left": division, "op": "remainder", "right": remainder_right, "span": span(1, start_column, len(value))}
-
-    if contains(value, " / "):
-
-        let operator_index = find_operator(value, " / ", 0)
-
-        if operator_index != none:
-
-            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
-
-            let right = parse_expression(trim(substring(value, operator_index + 3, len(value))), start_column + operator_index + 3)
-
-            return binary_expression(left, "divide", right)
-
-    if contains(value, " % "):
-
-        let operator_index = find_operator(value, " % ", 0)
-
-        if operator_index != none:
-
-            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
-
-            let right = parse_expression(trim(substring(value, operator_index + 3, len(value))), start_column + operator_index + 3)
-
-            return binary_expression(left, "remainder", right)
-
-    if contains(value, " + "):
-
-        let operator_index = find_operator(value, " + ", 0)
-
-        if operator_index != none:
-
-            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
-
-            let right = parse_expression(trim(substring(value, operator_index + 3, len(value))), start_column + operator_index + 3)
-
-            return binary_expression(left, "add", right)
-
-    if contains(value, " * "):
-
-        let operator_index = find_operator(value, " * ", 0)
-
-        if operator_index != none:
-
-            let left = parse_expression(trim(substring(value, 0, operator_index)), start_column)
-
-            let right = parse_expression(trim(substring(value, operator_index + 3, len(value))), start_column + operator_index + 3)
-
-            return binary_expression(left, "multiply", right)
-
     return parse_postfix(value, start_column)
 
 
@@ -585,55 +495,99 @@ export fn find_matching_close(value, open_index):
 
     let index = open_index
 
+    let in_string = false
+
     while index < len(value):
 
         let ch = char_at(value, index)
 
-        if ch == "(":
+        if in_string:
 
-            depth = depth + 1
+            if ch == "\\":
+
+                index = index + 1
+
+            else:
+
+                if ch == "\"":
+
+                    in_string = false
 
         else:
 
-            if ch == ")":
+            if ch == "\"":
 
-                depth = depth - 1
+                in_string = true
 
-                if depth == 0:
+            else:
 
-                    return index
+                if ch == "(":
+
+                    depth = depth + 1
+
+                else:
+
+                    if ch == ")":
+
+                        depth = depth - 1
+
+                        if depth == 0:
+
+                            return index
 
         index = index + 1
     return none
 
 
+
 export fn find_operator(value, operator, start_index):
 
+    # First top-level (depth 0, outside string literals) occurrence.
     let op_len = len(operator)
 
     let index = start_index
 
-    let paren_depth = 0
+    let depth = 0
+
+    let in_string = false
 
     while index < len(value) - op_len + 1:
 
         let ch = char_at(value, index)
 
-        if ch == "(":
+        if in_string:
 
-            paren_depth = paren_depth + 1
+            if ch == "\\":
 
-        else:
-
-            if ch == ")":
-
-                paren_depth = paren_depth - 1
+                index = index + 1
 
             else:
 
-                if paren_depth == 0 and substring(value, index, index + op_len) == operator:
+                if ch == "\"":
+
+                    in_string = false
+
+        else:
+
+            if ch == "\"":
+
+                in_string = true
+
+            else:
+
+                if depth == 0 and substring(value, index, index + op_len) == operator:
 
                     return index
+
+                if ch == "(" or ch == "[" or ch == "{":
+
+                    depth = depth + 1
+
+                else:
+
+                    if ch == ")" or ch == "]" or ch == "}":
+
+                        depth = depth - 1
 
         index = index + 1
 
@@ -641,7 +595,49 @@ export fn find_operator(value, operator, start_index):
 
 
 
-export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brace_depth, angle_depth):
+export fn find_last_operator(value, operator):
+
+    let found = none
+
+    let start = 0
+
+    while true:
+
+        let index = find_operator(value, operator, start)
+
+        if index == none:
+
+            break
+
+        found = index
+
+        start = index + 1
+
+    return found
+
+
+
+export fn binary_level_split(value, operators):
+
+    # [index, operator_text, operator_name] of the last top-level
+    # operator in the level, or [] when none is present.
+    let best = []
+
+    for pair in operators:
+
+        let index = find_last_operator(value, pair[0])
+
+        if index != none:
+
+            if len(best) == 0 or index > best[0]:
+
+                best = [index, pair[0], pair[1]]
+
+    return best
+
+
+
+export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brace_depth, angle_depth, in_string):
 
     if index >= len(value):
 
@@ -649,9 +645,25 @@ export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brac
 
     let current = char_at(value, index)
 
+    if in_string:
+
+        if current == "\\":
+
+            return find_top_level_comma_at(value, index + 2, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
+        if current == "\"":
+
+            return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, false)
+
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
+    if current == "\"":
+
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
     if current == "(":
 
-        return find_top_level_comma_at(value, index + 1, paren_depth + 1, bracket_depth, brace_depth, angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth + 1, bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == ")":
 
@@ -661,11 +673,11 @@ export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brac
 
             next_paren_depth = 0
 
-        return find_top_level_comma_at(value, index + 1, next_paren_depth, bracket_depth, brace_depth, angle_depth)
+        return find_top_level_comma_at(value, index + 1, next_paren_depth, bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == "[":
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth + 1, brace_depth, angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth + 1, brace_depth, angle_depth, in_string)
 
     if current == "]":
 
@@ -675,11 +687,11 @@ export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brac
 
             next_bracket_depth = 0
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, next_bracket_depth, brace_depth, angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth, next_bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == "{":
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth + 1, angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth + 1, angle_depth, in_string)
 
     if current == "}":
 
@@ -689,11 +701,11 @@ export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brac
 
             next_brace_depth = 0
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, next_brace_depth, angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, next_brace_depth, angle_depth, in_string)
 
     if current == "<":
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth + 1)
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth + 1, in_string)
 
     if current == ">":
 
@@ -703,19 +715,19 @@ export fn find_top_level_comma_at(value, index, paren_depth, bracket_depth, brac
 
             next_angle_depth = 0
 
-        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, next_angle_depth)
+        return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, next_angle_depth, in_string)
 
     if current == "," and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 and angle_depth == 0:
 
         return index
 
-    return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth)
+    return find_top_level_comma_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, in_string)
 
 
 
 export fn find_top_level_comma(value):
 
-    return find_top_level_comma_at(value, 0, 0, 0, 0, 0)
+    return find_top_level_comma_at(value, 0, 0, 0, 0, 0, false)
 
 
 
@@ -723,13 +735,11 @@ export fn parse_call_argument(argument_text, argument_column):
 
     let value = trim(argument_text)
 
-    if contains(value, " = ") and not starts_with(value, "{"):
+    let named_index = find_operator(value, " = ", 0)
 
-        let parts = split(value, " = ")
+    if named_index != none and not starts_with(value, "{"):
 
-        if len(parts) == 2:
-
-            return {"kind": "named", "name": trim(parts[0]), "value": parse_expression(trim(parts[1]), argument_column)}
+        return {"kind": "named", "name": trim(substring(value, 0, named_index)), "value": parse_expression(trim(substring(value, named_index + 3, len(value))), argument_column + named_index + 3)}
 
     return {"kind": "positional", "value": parse_expression(value, argument_column)}
 
@@ -779,21 +789,35 @@ export fn parse_call_arguments(argument_text, argument_column):
 
 
 
-export fn first_open_bracket_at(value, index):
+export fn first_open_bracket_at(value, index, in_string):
 
     if index >= len(value):
 
         return none
 
-    if char_at(value, index) == "[":
+    let current = char_at(value, index)
+
+    if in_string:
+
+        if current == "\\":
+
+            return first_open_bracket_at(value, index + 2, true)
+
+        return first_open_bracket_at(value, index + 1, current != "\"")
+
+    if current == "\"":
+
+        return first_open_bracket_at(value, index + 1, true)
+
+    if current == "[":
 
         return index
 
-    return first_open_bracket_at(value, index + 1)
+    return first_open_bracket_at(value, index + 1, false)
 
 
 
-export fn matching_bracket_at(value, index, depth):
+export fn matching_bracket_at(value, index, depth, in_string):
 
     if index >= len(value):
 
@@ -801,9 +825,21 @@ export fn matching_bracket_at(value, index, depth):
 
     let current = char_at(value, index)
 
+    if in_string:
+
+        if current == "\\":
+
+            return matching_bracket_at(value, index + 2, depth, true)
+
+        return matching_bracket_at(value, index + 1, depth, current != "\"")
+
+    if current == "\"":
+
+        return matching_bracket_at(value, index + 1, depth, true)
+
     if current == "[":
 
-        return matching_bracket_at(value, index + 1, depth + 1)
+        return matching_bracket_at(value, index + 1, depth + 1, false)
 
     if current == "]":
 
@@ -813,9 +849,9 @@ export fn matching_bracket_at(value, index, depth):
 
             return index
 
-        return matching_bracket_at(value, index + 1, next_depth)
+        return matching_bracket_at(value, index + 1, next_depth, false)
 
-    return matching_bracket_at(value, index + 1, depth)
+    return matching_bracket_at(value, index + 1, depth, false)
 
 
 
@@ -825,13 +861,13 @@ export fn parse_index_chain_from(value, cursor, target, start_column):
 
         return target
 
-    let open_index = first_open_bracket_at(value, cursor)
+    let open_index = first_open_bracket_at(value, cursor, false)
 
     if open_index == none:
 
         return target
 
-    let close_index = matching_bracket_at(value, open_index, 0)
+    let close_index = matching_bracket_at(value, open_index, 0, false)
 
     let index_text = trim(substring(value, open_index + 1, close_index))
 
@@ -929,7 +965,7 @@ export fn parse_postfix(raw, start_column):
 
     if contains(value, "[") and ends_with(value, "]"):
 
-        let open_index = first_open_bracket_at(value, 0)
+        let open_index = first_open_bracket_at(value, 0, false)
 
         let target = parse_postfix(trim(substring(value, 0, open_index)), start_column)
 
@@ -1017,7 +1053,7 @@ export fn parse_atom(raw, start_column):
 
     if starts_with(value, "\""):
 
-        return text(substring(value, 1, len(value) - 1), start_column, len(value))
+        return text(unescape_text(substring(value, 1, len(value) - 1)), start_column, len(value))
 
     if value == "true":
 
@@ -1071,7 +1107,7 @@ export fn is_numeric(value):
 
 
 
-export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brace_depth, angle_depth):
+export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brace_depth, angle_depth, in_string):
 
     if index >= len(value):
 
@@ -1079,9 +1115,25 @@ export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brac
 
     let current = char_at(value, index)
 
+    if in_string:
+
+        if current == "\\":
+
+            return find_top_level_colon_at(value, index + 2, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
+        if current == "\"":
+
+            return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, false)
+
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
+    if current == "\"":
+
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, true)
+
     if current == "(":
 
-        return find_top_level_colon_at(value, index + 1, paren_depth + 1, bracket_depth, brace_depth, angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth + 1, bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == ")":
 
@@ -1091,11 +1143,11 @@ export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brac
 
             next_paren_depth = 0
 
-        return find_top_level_colon_at(value, index + 1, next_paren_depth, bracket_depth, brace_depth, angle_depth)
+        return find_top_level_colon_at(value, index + 1, next_paren_depth, bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == "[":
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth + 1, brace_depth, angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth + 1, brace_depth, angle_depth, in_string)
 
     if current == "]":
 
@@ -1105,11 +1157,11 @@ export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brac
 
             next_bracket_depth = 0
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, next_bracket_depth, brace_depth, angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth, next_bracket_depth, brace_depth, angle_depth, in_string)
 
     if current == "{":
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth + 1, angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth + 1, angle_depth, in_string)
 
     if current == "}":
 
@@ -1119,11 +1171,11 @@ export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brac
 
             next_brace_depth = 0
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, next_brace_depth, angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, next_brace_depth, angle_depth, in_string)
 
     if current == "<":
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth + 1)
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth + 1, in_string)
 
     if current == ">":
 
@@ -1133,19 +1185,19 @@ export fn find_top_level_colon_at(value, index, paren_depth, bracket_depth, brac
 
             next_angle_depth = 0
 
-        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, next_angle_depth)
+        return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, next_angle_depth, in_string)
 
     if current == ":" and paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 and angle_depth == 0:
 
         return index
 
-    return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth)
+    return find_top_level_colon_at(value, index + 1, paren_depth, bracket_depth, brace_depth, angle_depth, in_string)
 
 
 
 export fn find_top_level_colon(value):
 
-    return find_top_level_colon_at(value, 0, 0, 0, 0, 0)
+    return find_top_level_colon_at(value, 0, 0, 0, 0, 0, false)
 
 
 
@@ -1233,9 +1285,9 @@ export fn parse_declaration(line, line_number):
 
     let declaration = trim(line)
 
-    let target = split(declaration, " = ")
+    let assign_index = find_operator(declaration, " = ", 0)
 
-    let left = trim(target[0])
+    let left = trim(substring(declaration, 0, assign_index))
 
     let name_area = trim(substring(left, 4, len(left)))
 
@@ -1251,7 +1303,7 @@ export fn parse_declaration(line, line_number):
 
         annotation = trim(name_parts[1])
 
-    let value_text = target[1]
+    let value_text = substring(declaration, assign_index + 3, len(declaration))
 
     let value_column = 1
 
@@ -1267,15 +1319,15 @@ export fn parse_assignment(line, line_number, body_column):
 
     let assignment = trim(line)
 
-    let target = split(assignment, " = ")
+    let assign_index = find_operator(assignment, " = ", 0)
 
-    if len(target) < 2:
+    if assign_index == none:
 
         return {"kind": "invalid_statement", "span": span(line_number, body_column, len(assignment)), "message": "expected '=' in assignment"}
 
-    let name_text = trim(target[0])
+    let name_text = trim(substring(assignment, 0, assign_index))
 
-    let value = rebase_expression_span(parse_expression(target[1], 1), line_number - 1, 0)
+    let value = rebase_expression_span(parse_expression(substring(assignment, assign_index + 3, len(assignment)), 1), line_number - 1, 0)
 
     return {"kind": "assignment", "name": name_text, "span": span(line_number, body_column, len(assignment)), "value": value}
 
@@ -1375,7 +1427,25 @@ export fn parse_statement(line, line_number, body_column):
 
     if starts_with(statement, "import "):
 
-        return {"explicit": false, "kind": "import", "path": trim(substring(statement, 7, len(statement))), "span": span(line_number, body_column, len(statement))}
+        let import_rest = trim(substring(statement, 7, len(statement)))
+
+        let import_alias = none
+
+        let import_path = import_rest
+
+        if contains(import_rest, " as "):
+
+            let import_parts = split(import_rest, " as ")
+
+            import_path = trim(import_parts[0])
+
+            import_alias = trim(import_parts[1])
+
+        if starts_with(import_path, "\"") and ends_with(import_path, "\""):
+
+            import_path = substring(import_path, 1, len(import_path) - 1)
+
+        return {"alias": import_alias, "explicit": true, "kind": "import", "path": import_path, "span": span(line_number, body_column, len(statement))}
 
     if starts_with(statement, "module "):
 
@@ -1392,7 +1462,7 @@ export fn parse_statement(line, line_number, body_column):
     if starts_with(statement, "set ") and contains(statement, " = "):
         return parse_assignment(substring(statement, 4, len(statement)), line_number, body_column)
 
-    if contains(statement, " = "):
+    if find_operator(statement, " = ", 0) != none:
 
         return parse_assignment(line, line_number, body_column)
 
@@ -1545,6 +1615,34 @@ export fn parse_generic_constraints(header):
             result = append(result, {"bound": trim(parts[1]), "parameter": trim(parts[0])})
     return result
 
+export fn strip_function_prefixes(value):
+
+    let rest = value
+
+    let changed = true
+
+    while changed:
+
+        changed = false
+
+        for prefix in ["export ", "public ", "private ", "protected ", "async "]:
+
+            if starts_with(rest, prefix):
+
+                rest = trim(substring(rest, len(prefix), len(rest)))
+
+                changed = true
+
+    return rest
+
+
+
+export fn is_function_header(value):
+
+    return starts_with(strip_function_prefixes(value), "fn ")
+
+
+
 export fn parse_generic_function(lines):
     let header = trim(lines[0])
 
@@ -1557,20 +1655,28 @@ export fn parse_generic_function(lines):
     let visibility = "public"
     let exported = false
     let prefix = header
-    if starts_with(prefix, "export "):
-        exported = true
-        prefix = trim(substring(prefix, 7, len(prefix)))
-    if starts_with(prefix, "public "):
-        prefix = trim(substring(prefix, 7, len(prefix)))
-    if starts_with(prefix, "private "):
-        visibility = "private"
-        prefix = trim(substring(prefix, 8, len(prefix)))
-    if starts_with(prefix, "protected "):
-        visibility = "protected"
-        prefix = trim(substring(prefix, 10, len(prefix)))
-    if starts_with(prefix, "async "):
-        is_async = true
-        prefix = trim(substring(prefix, 6, len(prefix)))
+    let prefix_changed = true
+    while prefix_changed:
+        prefix_changed = false
+        if starts_with(prefix, "export "):
+            exported = true
+            prefix = trim(substring(prefix, 7, len(prefix)))
+            prefix_changed = true
+        if starts_with(prefix, "public "):
+            prefix = trim(substring(prefix, 7, len(prefix)))
+            prefix_changed = true
+        if starts_with(prefix, "private "):
+            visibility = "private"
+            prefix = trim(substring(prefix, 8, len(prefix)))
+            prefix_changed = true
+        if starts_with(prefix, "protected "):
+            visibility = "protected"
+            prefix = trim(substring(prefix, 10, len(prefix)))
+            prefix_changed = true
+        if starts_with(prefix, "async "):
+            is_async = true
+            prefix = trim(substring(prefix, 6, len(prefix)))
+            prefix_changed = true
 
     let open_index = 0
 
@@ -1645,7 +1751,7 @@ export fn parse_generic_function(lines):
 
         if value != "":
 
-            if indentation_width(line) == 0 and (starts_with(value, "fn ") or starts_with(value, "async fn ") or starts_with(value, "class ") or starts_with(value, "trait ") or starts_with(value, "interface ") or starts_with(value, "module ")):
+            if indentation_width(line) == 0 and (is_function_header(value) or starts_with(value, "class ") or starts_with(value, "trait ") or starts_with(value, "interface ") or starts_with(value, "module ")):
 
                 return statements
 
@@ -1979,7 +2085,7 @@ export fn rebase_class_layout_statement(node, line_delta, column_delta):
 
         if contains(json(node), "\"catch_binding\""):
 
-            return {"body": body, "catch_binding": node["catch_binding"], "catch_body": catch_body, "kind": kind, "span": rebased_span}
+            return {"binding": node["catch_binding"], "body": body, "catch_binding": node["catch_binding"], "catch_body": catch_body, "kind": kind, "span": rebased_span}
 
         return {"body": body, "catch_body": catch_body, "kind": kind, "span": rebased_span}
 
@@ -2013,7 +2119,13 @@ export fn rebase_class_layout_statement(node, line_delta, column_delta):
 
     if kind == "import":
 
-        return {"explicit": node["explicit"], "kind": kind, "path": node["path"], "span": rebased_span}
+        let import_alias = none
+
+        if contains(json(node), "\"alias\":"):
+
+            import_alias = node["alias"]
+
+        return {"alias": import_alias, "explicit": node["explicit"], "kind": kind, "path": node["path"], "span": rebased_span}
 
     if kind == "module":
 
@@ -2037,7 +2149,7 @@ export fn parse_class_body_walk(lines, index, statements):
 
         return parse_class_body_walk(lines, index + 1, statements)
 
-    if starts_with(line, "    fn "):
+    if indentation_width(line) == 4 and is_function_header(value):
 
         let sliced = class_method_slice(lines, index)
 
@@ -2101,7 +2213,9 @@ export fn parse_trait_method_header(line, required, line_number):
 
         close_index = close_index - 1
 
-    let name = trim(substring(header, 3, open_index))
+    let stripped_header = strip_function_prefixes(header)
+
+    let name = trim(substring(stripped_header, 3, open_index - (len(header) - len(stripped_header))))
 
     let return_type = none
 
@@ -2113,7 +2227,17 @@ export fn parse_trait_method_header(line, required, line_number):
 
             return_type = trim(return_parts[1])
 
-    return {"body": {"statements": []}, "exported": false, "is_async": false, "kind": "function", "name": name, "params": parse_parameter_list(substring(header, open_index + 1, close_index)), "required": required, "return_type": return_type, "span": span(line_number, 5, len(header)), "type_params": [], "visibility": "public"}
+    let trait_visibility = "public"
+
+    if starts_with(header, "private ") or contains(header, " private "):
+
+        trait_visibility = "private"
+
+    if starts_with(header, "protected ") or contains(header, " protected "):
+
+        trait_visibility = "protected"
+
+    return {"body": {"statements": []}, "exported": starts_with(header, "export "), "is_async": starts_with(header, "async ") or contains(header, " async "), "kind": "function", "name": name, "params": parse_parameter_list(substring(header, open_index + 1, close_index)), "required": required, "return_type": return_type, "span": span(line_number, 5, len(header)), "type_params": [], "visibility": trait_visibility}
 
 
 
@@ -2131,7 +2255,7 @@ export fn parse_trait_body_walk(lines, index, statements, is_interface):
 
         return parse_trait_body_walk(lines, index + 1, statements, is_interface)
 
-    if starts_with(line, "    fn "):
+    if indentation_width(line) == 4 and is_function_header(value):
 
         if ends_with(value, ":"):
 
@@ -2609,7 +2733,7 @@ export fn parse_block_from(lines, start_index, indent):
 
                 return {"next": index, "statements": statements}
 
-            if starts_with(current, "fn ") or starts_with(current, "async fn ") or starts_with(current, "class ") or starts_with(current, "trait ") or starts_with(current, "interface "):
+            if is_function_header(current) or starts_with(current, "class ") or starts_with(current, "trait ") or starts_with(current, "interface "):
 
                 let chunked = nested_block_slice_walk(lines, index + 1, indent, [current])
 
@@ -2719,7 +2843,7 @@ export fn parse_block_from(lines, start_index, indent):
 
                             if catch_binding != none:
 
-                                try_node = {"body": body, "catch_binding": catch_binding, "catch_body": catch_body, "kind": "try_catch", "span": span(index + 1, indent + 1, len(current))}
+                                try_node = {"binding": catch_binding, "body": body, "catch_binding": catch_binding, "catch_body": catch_body, "kind": "try_catch", "span": span(index + 1, indent + 1, len(current))}
 
                             statements = append(statements, try_node)
 
@@ -2894,7 +3018,7 @@ export fn parse_block_from_tokens(lines, start_index, indent, table):
 
                 return {"next": index, "statements": statements}
 
-            if starts_with(current, "fn ") or starts_with(current, "async fn ") or starts_with(current, "class ") or starts_with(current, "trait ") or starts_with(current, "interface "):
+            if is_function_header(current) or starts_with(current, "class ") or starts_with(current, "trait ") or starts_with(current, "interface "):
 
                 let chunked = nested_block_slice_walk(lines, index + 1, indent, [current])
 
@@ -3004,7 +3128,7 @@ export fn parse_block_from_tokens(lines, start_index, indent, table):
 
                             if catch_binding != none:
 
-                                try_node = {"body": body, "catch_binding": catch_binding, "catch_body": catch_body, "kind": "try_catch", "span": span(index + 1, indent + 1, len(current))}
+                                try_node = {"binding": catch_binding, "body": body, "catch_binding": catch_binding, "catch_body": catch_body, "kind": "try_catch", "span": span(index + 1, indent + 1, len(current))}
 
                             statements = append(statements, try_node)
 
@@ -3117,7 +3241,7 @@ export fn parse_general_sequence_tokens_at(lines, cursor, statements, table):
 
         return parse_general_sequence_tokens_at(lines, chunked["next"], next_statements, table)
 
-    if starts_with(value, "fn ") or starts_with(value, "async fn "):
+    if is_function_header(value):
 
         let chunked = top_level_slice_walk(lines, cursor + 1, [line])
 
@@ -4387,7 +4511,7 @@ export fn parse_general_sequence_at(lines, cursor, statements):
 
         return parse_general_sequence_at(lines, chunked["next"], next_statements)
 
-    if starts_with(value, "fn ") or starts_with(value, "async fn "):
+    if is_function_header(value):
 
         let chunked = top_level_slice_walk(lines, cursor + 1, [line])
 
@@ -4534,25 +4658,27 @@ export fn generic_header_diagnostic_at(lines, index, source_name):
 
     let value = trim(lines[index])
 
-    if not starts_with(value, "fn ") or not contains(value, "<"):
+    let stripped_value = strip_function_prefixes(value)
+
+    if not starts_with(stripped_value, "fn ") or not contains(stripped_value, "<"):
 
         return none
 
     let open_index = 0
 
-    while open_index < len(value):
+    while open_index < len(stripped_value):
 
-        if char_at(value, open_index) == "(":
+        if char_at(stripped_value, open_index) == "(":
 
             break
 
         open_index = open_index + 1
 
-    if open_index >= len(value):
+    if open_index >= len(stripped_value):
 
         return none
 
-    let raw_name = trim(substring(value, 3, open_index))
+    let raw_name = trim(substring(stripped_value, 3, open_index))
 
     if not contains(raw_name, "<") or not ends_with(raw_name, ">"):
 

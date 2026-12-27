@@ -283,6 +283,16 @@ Contributions are welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md), the
 
 The current source baseline is v2.13.0. The [canonical current-status page](docs/CURRENT_STATUS_EN.md) records the active B0 boundary and the signed provenance fields for the latest published release. The preceding v2.3.0, v2.2.7, and earlier release records remain available in [GitHub Releases](https://github.com/hidecard/zepa/releases) and the bilingual `CHANGELOG` files. Release artifacts are published only after version consistency, native tests, cross-platform builds, security checks, documentation checks, and installer verification pass.
 
+## Contributors
+
+<a href="https://github.com/hidecard"><img src="https://github.com/hidecard.png?size=80" width="48" height="48" alt="hidecard" title="hidecard (maintainer)" /></a>
+<a href="https://github.com/ARTA-MA"><img src="https://github.com/ARTA-MA.png?size=80" width="48" height="48" alt="ARTA-MA" title="ARTA-MA" /></a>
+<a href="https://github.com/AndrewDisco"><img src="https://github.com/AndrewDisco.png?size=80" width="48" height="48" alt="AndrewDisco" title="AndrewDisco" /></a>
+
+Every merged contributor is credited in [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md)
+and in release notes. New here? Start with a
+[`good first issue`](https://github.com/hidecard/zepa/labels/good%20first%20issue).
+
 ## License
 
 Zepa is released under the [MIT License](LICENSE).

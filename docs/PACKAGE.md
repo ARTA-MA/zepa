@@ -191,6 +191,7 @@ zepa update path/to/project
 zepa registry gc --dry-run path/to/project
 zepa registry gc [--json] path/to/project
 zepa registry cache list [--json] path/to/project
+zepa registry cache verify [--json] path/to/project
 zepa new my-app --template registry:<package>[@<version>] [--registry <url>]
 zepa new registry:<package>[@<version>]
 zepa build path/to/project

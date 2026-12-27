@@ -920,6 +920,10 @@ fn stmt_json(statement: &Spanned<Stmt>) -> JsonValue {
     match &statement.node {
         Stmt::Expression(value) => {
             fields.insert("kind", json!("expression"));
+            // Owned parser + Python host emit `payload` (same node
+            // as `value`); b2 typecheck reads statement["payload"]
+            // directly, so Rust AST JSON must carry it too.
+            fields.insert("payload", expr_json(value));
             fields.insert("value", expr_json(value));
         }
         Stmt::Assignment { name, value } => {
@@ -958,10 +962,18 @@ fn stmt_json(statement: &Spanned<Stmt>) -> JsonValue {
         }
         Stmt::Say(value) => {
             fields.insert("kind", json!("say"));
+            // Owned parser + Python host emit `payload` (same node
+            // as `value`); b2 typecheck reads statement["payload"]
+            // directly, so Rust AST JSON must carry it too.
+            fields.insert("payload", expr_json(value));
             fields.insert("value", expr_json(value));
         }
         Stmt::Raise(value) => {
             fields.insert("kind", json!("raise"));
+            // Owned parser + Python host emit `payload` (same node
+            // as `value`); b2 typecheck reads statement["payload"]
+            // directly, so Rust AST JSON must carry it too.
+            fields.insert("payload", expr_json(value));
             fields.insert("value", expr_json(value));
         }
         Stmt::TryCatch {
@@ -1327,6 +1339,18 @@ mod tests {
         let plain =
             crate::ast::parse_program("while false:\n    say \"x\"\n").expect("plain while parses");
         assert!(!program_json(&plain).to_string().contains("else_branch"));
+    }
+
+    #[test]
+    fn say_raise_expression_ast_carry_payload_like_owned() {
+        let program = crate::ast::parse_program("say 1\nraise \"bad\"\n1 + 2\n")
+            .expect("payload statements parse");
+        let ast = program_json(&program);
+        let statements = ast["statements"].as_array().expect("statements");
+        assert_eq!(statements.len(), 3);
+        for statement in statements {
+            assert_eq!(statement["payload"], statement["value"], "{statement}");
+        }
     }
 
     #[test]

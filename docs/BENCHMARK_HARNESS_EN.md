@@ -5,7 +5,12 @@
 
 **Status:** Repeatable benchmark runner and regression gate; timings are same-machine regression evidence, not cross-machine performance claims
 
-The repository now includes `scripts/benchmark_native.sh`, a dependency-free benchmark runner for the native interpreter. It rebuilds `native/target/release/zepa` with the locked dependency graph on every run (incremental when unchanged), so a stale binary is never benchmarked under the current commit; `ZEPA_BENCH_SKIP_BUILD=1` is an explicit opt-out recorded as `build_mode` in the provenance sidecar. Each suite's expected output is verified once before timing, creates temporary source fixtures, runs each fixture a configurable number of times, and writes stable raw CSV columns: `suite`, `iteration`, and `elapsed_seconds`. M2-BENCH-01 also writes a provenance sidecar, `ZEPA_BENCH_PROVENANCE` (defaulting to the raw CSV basename with `.provenance.tsv`), containing the run status, UTC timestamp, commit, target triple, operating-system/kernel/architecture, CPU description when available, Rust/Cargo versions, binary and benchmark-script SHA-256 digests, repeat/warm-up counts, suite list, and raw-observation path.
+The repository now includes `scripts/benchmark_native.sh`, a dependency-free benchmark runner for the native interpreter. It rebuilds `native/target/release/zepa` with the locked dependency graph on every run (incremental when unchanged), so a stale binary is never benchmarked under the current commit; `ZEPA_BENCH_SKIP_BUILD=1` is an explicit opt-out recorded as `build_mode` in the provenance sidecar. Each suite's expected output is verified once before timing, creates temporary source fixtures, runs each fixture a configurable number of times, and writes stable raw CSV columns: `suite`, `iteration`, and `elapsed_seconds`. M2-BENCH-01 also writes a provenance sidecar, `ZEPA_BENCH_PROVENANCE` (defaulting to the raw CSV basename with `.provenance.tsv`), containing the run status, UTC timestamp, commit, target triple, operating-system/kernel/architecture, CPU description when available, Rust/Cargo versions, binary and benchmark-script SHA-256 digests, `build_mode`, `git_dirty`
+(true when the working tree differed from the recorded commit, so
+timings are never silently attributed to a clean commit), repeat/warm-up
+counts, suite list, and raw-observation path. The regression checker
+rejects internally inconsistent summaries (mean/p95 outside [min, max],
+variance != stddev^2) instead of passing on a quoted low mean.
 
 ## Current benchmark suites
 

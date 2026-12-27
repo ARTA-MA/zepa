@@ -4,6 +4,11 @@
 **စစ်ဆေးထားသောအခြေအနေ:** v2.1 development line၊ lockfile/checksum implementation ပြီးနောက်  
 **စစ်ဆေးမှုအမျိုးအစား:** Defensive source review၊ local build/test validation နှင့် regression verification
 
+> သမိုင်းမှတ်တမ်း: ဤ audit နှင့် verification table (native test 236 ခု) သည်
+> အထက်ပါ v2.1-era baseline ကိုသာ ဖော်ပြပြီး လက်ရှိ release line မဟုတ်ပါ။
+> ၎င်း count များကို လက်ရှိအဖြစ် မကိုးကားရ; လက်ရှိအခြေအနေမှာ
+> `docs/CURRENT_STATUS_MM.md` တွင် ရှိသည်။
+
 ## အနှစ်ချုပ်
 
 ပူးတွဲထားသော security audit တွင် runtime public surface နှင့်သက်ဆိုင်သော finding ၅ ခုကို ဖော်ထုတ်ထားပါသည်။ ပထမ finding သုံးခုမှာ untrusted execution အတွက် အရေးကြီးသော process execution၊ filesystem/environment access နှင့် SSRF/local-network access ဖြစ်ပြီး နောက်ထပ် finding နှစ်ခုမှာ registry local-source trust နှင့် process hard timeout မရှိခြင်းတို့ ဖြစ်ပါသည်။

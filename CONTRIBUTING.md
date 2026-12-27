@@ -10,9 +10,12 @@ applications, built and deployed as native binaries.
   binary; legacy `zap.toml`/`ZAP_*` fallbacks). B4 acceptance-contract
   certification was earned under the former Zap name (v2.11.19,
   Zap-named assets/binary); genuine seed evidence passed on Linux,
-  Windows, macOS. Post-rename evidence is being re-earned in CI
-  (macOS evidence runner-cancelled in #1173/#1178) — do not claim it
-  certified until a full post-rename run passes.
+  Windows, macOS. Post-rename B4 was re-earned under the Zepa name
+  in full-evidence CI #1231 (20/20, 2026-12-25) and again in #1303
+  (20/20, pre-mega-9 master). A fast-tier pass with B4 jobs skipped,
+  or 0-failed with cancelled/skipped jobs, is still not B4 proof —
+  after mega-9/mega-10 changes, B4 must be re-run before it is
+  claimed for the new master.
 - Honesty boundary: the **shipped CLI is still the Rust reference**
   (`self_hosted=false`). B4 certification is not a claim that Zepa
   already builds itself entirely; that is the next stage.
@@ -63,6 +66,11 @@ make test
 
 ## Where to help
 
+- Starter tasks: [`good first issue`](https://github.com/hidecard/zepa/labels/good%20first%20issue)
+  and [`help wanted`](https://github.com/hidecard/zepa/labels/help%20wanted)
+- Docs EN/MM parity, examples, and diagnostics wording
+- Package registry packages (10 official packages live; signing pending)
+- Questions and ideas: [Discussions](https://github.com/hidecard/zepa/discussions) (EN/MM welcome)
 
 ## Your first PR
 1. Pick a [good first issue](https://github.com/hidecard/zepa/labels/good%20first%20issue) and comment "claiming this" so work is not duplicated.
@@ -77,7 +85,7 @@ make test
 - CI: fast tier on push (~1.5–2h, seed shard dominates); full B4 evidence runs nightly/tag/manual. A macOS job cancelled because no runner was acquired is infrastructure, not your code. 0-failed with cancelled/skipped is not full green.
 
 ## Recognition
-Merged contributors are listed in [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md) and credited in release notes. Showcase what you built in [Discussions #29](https://github.com/hidecard/zepa/discussions/29).
+Merged contributors are listed with their GitHub avatar in [docs/CONTRIBUTORS.md](docs/CONTRIBUTORS.md) and in the README contributor strip, and credited in release notes — added in the same release cycle as the merge. Showcase what you built in [Discussions #29](https://github.com/hidecard/zepa/discussions/29).
 
 ## Language changes
 Syntax/semantics changes need an RFC — see [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/rfcs/0000-template.md](docs/rfcs/0000-template.md).

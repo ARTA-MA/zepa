@@ -57,4 +57,24 @@ if "$CHECKER" "$TMP_DIR/baseline.csv" "$TMP_DIR/malformed-variance.csv" 20 >/dev
   exit 1
 fi
 
+cat >"$TMP_DIR/inconsistent.csv" <<'CSV'
+suite,iterations,min_seconds,mean_seconds,p95_seconds,max_seconds,stddev_seconds,variance_seconds,cv_percent
+alpha,3,10.000000,1.000000,1.000000,10.000000,0.000000,0.000000,0.000
+beta,3,1.900000,2.200000,2.300000,2.400000,0.200000,0.040000,9.091
+CSV
+if "$CHECKER" "$TMP_DIR/baseline.csv" "$TMP_DIR/inconsistent.csv" 20 >/dev/null 2>&1; then
+  printf 'expected inconsistent benchmark summary to fail\n' >&2
+  exit 1
+fi
+
+cat >"$TMP_DIR/bad-variance.csv" <<'CSV'
+suite,iterations,min_seconds,mean_seconds,p95_seconds,max_seconds,stddev_seconds,variance_seconds,cv_percent
+alpha,3,0.900000,1.200000,1.300000,1.400000,0.200000,9.000000,16.667
+beta,3,1.900000,2.200000,2.300000,2.400000,0.200000,0.040000,9.091
+CSV
+if "$CHECKER" "$TMP_DIR/baseline.csv" "$TMP_DIR/bad-variance.csv" 20 >/dev/null 2>&1; then
+  printf 'expected variance-mismatch benchmark summary to fail\n' >&2
+  exit 1
+fi
+
 printf 'benchmark regression harness passed\n'

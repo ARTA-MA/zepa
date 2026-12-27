@@ -330,7 +330,9 @@ pub fn handle_message_with_state(message: &Value, state: &mut LspState) -> Optio
                         "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                         "hoverProvider": true,
                         "definitionProvider": true,
-                        "renameProvider": true,
+                        "renameProvider": {"prepareProvider": true},
+                        "referencesProvider": true,
+                        "documentHighlightProvider": true,
                         "workspaceSymbolProvider": true,
                         "documentSymbolProvider": true,
                         "documentFormattingProvider": true
@@ -358,6 +360,17 @@ pub fn handle_message_with_state(message: &Value, state: &mut LspState) -> Optio
         "textDocument/hover" => Some(hover_response(message, state)),
         "textDocument/definition" => Some(definition_response(message, state)),
         "textDocument/rename" => Some(rename_response(message, state)),
+        "textDocument/prepareRename" => Some(prepare_rename_response(message, state)),
+        "textDocument/references" => Some(references_response(message, state)),
+        "textDocument/documentHighlight" => Some(document_highlight_response(message, state)),
+        // Notifications with no reply: lifecycle/config/save/cancel noise
+        // from real clients must not surface as Method-not-found.
+        "initialized"
+        | "workspace/didChangeConfiguration"
+        | "workspace/didChangeWatchedFiles"
+        | "textDocument/didSave"
+        | "$/cancelRequest"
+        | "$/setTrace" => None,
         "textDocument/codeAction" => Some(code_action_response(message, state)),
         "textDocument/formatting" => Some(formatting_response(message, state)),
         "workspace/symbol" => Some(workspace_symbol_response(message, state)),
@@ -1171,56 +1184,46 @@ fn token_contains_position(
     character >= start_character && character <= end_character
 }
 
-fn rename_response(message: &Value, state: &LspState) -> Value {
-    let id = message.get("id").cloned().unwrap_or(Value::Null);
-    let uri = message["params"]["textDocument"]["uri"]
-        .as_str()
-        .unwrap_or("");
-    let new_name = message["params"]["newName"].as_str().unwrap_or("");
-    let source = state
-        .documents
-        .get(uri)
-        .map(|document| document.text.clone())
-        .unwrap_or_default();
-    if !is_valid_identifier(new_name) {
-        return json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {"code": -32602, "message": "rename newName must be an identifier"}
-        });
-    }
-    let line = message["params"]["position"]["line"].as_u64().unwrap_or(0) as usize;
-    let character = message["params"]["position"]["character"]
-        .as_u64()
-        .unwrap_or(0) as usize;
-    let tokens = match crate::lexer::tokenize_with_spans(&source) {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            return json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {"code": -32602, "message": format!("rename requires a valid document: {error}")}
-            });
-        }
-    };
+/// One resolved binding occurrence: its encoded range and whether this
+/// token is the declaration site itself.
+struct BindingOccurrence {
+    range: Value,
+    is_declaration: bool,
+}
+
+struct ResolvedBinding {
+    name: String,
+    target_range: Value,
+    occurrences: Vec<BindingOccurrence>,
+}
+
+/// Shared scope-aware resolution behind rename / prepareRename /
+/// references / documentHighlight, so all four agree on shadowing,
+/// member-access (`.name`) exclusion, and builtin/keyword refusal.
+/// `Ok(None)` = nothing renameable at the position; `Err` = a message
+/// the caller reports as InvalidParams.
+fn resolve_binding_at(
+    source: &str,
+    line: usize,
+    character: usize,
+    encoding: PositionEncoding,
+) -> Result<Option<ResolvedBinding>, String> {
+    let tokens = crate::lexer::tokenize_with_spans(source)
+        .map_err(|error| format!("requires a valid document: {error}"))?;
     let target = tokens.iter().enumerate().find_map(|(index, token)| {
         let crate::lexer::Token::Name(name) = &token.token else {
             return None;
         };
-        token_contains_position(&source, token, line, character, state.position_encoding)
+        token_contains_position(source, token, line, character, encoding)
             .then_some((index, name.clone()))
     });
     let Some((target_index, old_name)) = target else {
-        return json!({"jsonrpc": "2.0", "id": id, "result": Value::Null});
+        return Ok(None);
     };
     if crate::stdlib_catalog::contains(&old_name) || rename_keyword(&old_name) {
-        return json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {"code": -32602, "message": "built-in names and language keywords cannot be renamed"}
-        });
+        return Err("built-in names and language keywords cannot be renamed".to_string());
     }
-    let model = rename_model(&source, &tokens);
+    let model = rename_model(source, &tokens);
     let target_scope = model.token_scopes.get(&target_index).copied().unwrap_or(0);
     let Some(target_binding) = model
         .token_bindings
@@ -1228,9 +1231,9 @@ fn rename_response(message: &Value, state: &LspState) -> Value {
         .copied()
         .or_else(|| resolved_rename_binding(&model, &old_name, target_scope, line + 1))
     else {
-        return json!({"jsonrpc": "2.0", "id": id, "result": Value::Null});
+        return Ok(None);
     };
-    let edits = tokens
+    let occurrences = tokens
         .iter()
         .enumerate()
         .filter_map(|(index, token)| {
@@ -1251,19 +1254,137 @@ fn rename_response(message: &Value, state: &LspState) -> Value {
                 .get(&index)
                 .copied()
                 .or_else(|| resolved_rename_binding(&model, name, scope, token.span.line));
-            (binding == Some(target_binding)).then(|| {
-                json!({
-                    "range": encoded_span_range(&source, &token.span, state.position_encoding),
-                    "newText": new_name
-                })
+            (binding == Some(target_binding)).then(|| BindingOccurrence {
+                range: encoded_span_range(source, &token.span, encoding),
+                // Declaration tokens are the ones rename_model registered
+                // directly; uses resolve through scope lookup instead.
+                is_declaration: model.token_bindings.get(&index) == Some(&target_binding),
             })
         })
         .collect::<Vec<_>>();
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {"changes": {(uri): edits}}
-    })
+    Ok(Some(ResolvedBinding {
+        target_range: encoded_span_range(source, &tokens[target_index].span, encoding),
+        name: old_name,
+        occurrences,
+    }))
+}
+
+fn binding_request(
+    message: &Value,
+    state: &LspState,
+) -> (Value, String, Result<Option<ResolvedBinding>, String>) {
+    let id = message.get("id").cloned().unwrap_or(Value::Null);
+    let uri = message["params"]["textDocument"]["uri"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let source = state
+        .documents
+        .get(&uri)
+        .map(|document| document.text.clone())
+        .unwrap_or_default();
+    let line = message["params"]["position"]["line"].as_u64().unwrap_or(0) as usize;
+    let character = message["params"]["position"]["character"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    let resolved = resolve_binding_at(&source, line, character, state.position_encoding);
+    (id, uri, resolved)
+}
+
+fn prepare_rename_response(message: &Value, state: &LspState) -> Value {
+    let (id, _uri, resolved) = binding_request(message, state);
+    match resolved {
+        Ok(Some(binding)) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {"range": binding.target_range, "placeholder": binding.name}
+        }),
+        // prepareRename must error (not null) so clients show why F2
+        // is unavailable instead of opening an edit box that fails.
+        Ok(None) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32602, "message": "nothing renameable at this position"}
+        }),
+        Err(error) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32602, "message": error}
+        }),
+    }
+}
+
+fn references_response(message: &Value, state: &LspState) -> Value {
+    let (id, uri, resolved) = binding_request(message, state);
+    let include_declaration = message["params"]["context"]["includeDeclaration"]
+        .as_bool()
+        .unwrap_or(true);
+    let result = match resolved {
+        Ok(Some(binding)) => Value::Array(
+            binding
+                .occurrences
+                .into_iter()
+                .filter(|occurrence| include_declaration || !occurrence.is_declaration)
+                .map(|occurrence| json!({"uri": uri, "range": occurrence.range}))
+                .collect(),
+        ),
+        _ => Value::Null,
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn document_highlight_response(message: &Value, state: &LspState) -> Value {
+    let (id, _uri, resolved) = binding_request(message, state);
+    let result = match resolved {
+        Ok(Some(binding)) => Value::Array(
+            binding
+                .occurrences
+                .into_iter()
+                .map(|occurrence| {
+                    json!({
+                        "range": occurrence.range,
+                        // 3 = Write (declaration), 2 = Read (use).
+                        "kind": if occurrence.is_declaration { 3 } else { 2 }
+                    })
+                })
+                .collect(),
+        ),
+        _ => Value::Null,
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn rename_response(message: &Value, state: &LspState) -> Value {
+    let id = message.get("id").cloned().unwrap_or(Value::Null);
+    let new_name = message["params"]["newName"].as_str().unwrap_or("");
+    if !is_valid_identifier(new_name) {
+        return json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32602, "message": "rename newName must be an identifier"}
+        });
+    }
+    let (id, uri, resolved) = binding_request(message, state);
+    match resolved {
+        Ok(Some(binding)) => {
+            let edits = binding
+                .occurrences
+                .into_iter()
+                .map(|occurrence| json!({"range": occurrence.range, "newText": new_name}))
+                .collect::<Vec<_>>();
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {"changes": {(uri): edits}}
+            })
+        }
+        Ok(None) => json!({"jsonrpc": "2.0", "id": id, "result": Value::Null}),
+        Err(error) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32602, "message": format!("rename {error}")}
+        }),
+    }
 }
 
 fn hover_response(message: &Value, state: &LspState) -> Value {
@@ -3329,11 +3450,151 @@ mod tests {
             "jsonrpc": "2.0", "id": 46, "method": "initialize", "params": {}
         }))
         .unwrap();
-        assert_eq!(response["result"]["capabilities"]["renameProvider"], true);
+        assert_eq!(
+            response["result"]["capabilities"]["renameProvider"],
+            json!({"prepareProvider": true})
+        );
+        assert_eq!(
+            response["result"]["capabilities"]["referencesProvider"],
+            true
+        );
+        assert_eq!(
+            response["result"]["capabilities"]["documentHighlightProvider"],
+            true
+        );
         assert_eq!(
             response["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
             json!(["quickfix", "source", "source.organizeImports"])
         );
+    }
+
+    fn open_doc(state: &mut LspState, uri: &str, source: &str) {
+        let _ = handle_message_with_state(
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {"textDocument": {"uri": uri, "text": source}}
+            }),
+            state,
+        );
+    }
+
+    #[test]
+    fn references_and_highlight_share_rename_scope_resolution() {
+        // Outer `value` (lines 0,4) vs inner shadow (lines 2,3) and a
+        // member access `box.value` that must never be collected.
+        let uri = "file:///refs.zp";
+        let source = "let value = 1\nfn demo():\n    let value = 2\n    say value\nsay value\nsay box.value\n";
+        let mut state = LspState::new();
+        open_doc(&mut state, uri, source);
+        let refs = |state: &mut LspState, include: bool| {
+            handle_message_with_state(
+                &json!({
+                    "jsonrpc": "2.0", "id": 50, "method": "textDocument/references",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": 4, "character": 5},
+                        "context": {"includeDeclaration": include}
+                    }
+                }),
+                state,
+            )
+            .unwrap()
+        };
+        let all = refs(&mut state, true);
+        let lines: Vec<_> = all["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|loc| loc["range"]["start"]["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(lines, vec![0, 4], "outer binding only, no shadow/member");
+        assert_eq!(all["result"][0]["uri"], uri);
+        let uses_only = refs(&mut state, false);
+        assert_eq!(uses_only["result"].as_array().unwrap().len(), 1);
+        assert_eq!(uses_only["result"][0]["range"]["start"]["line"], 4);
+
+        let highlight = handle_message_with_state(
+            &json!({
+                "jsonrpc": "2.0", "id": 51, "method": "textDocument/documentHighlight",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 5}}
+            }),
+            &mut state,
+        )
+        .unwrap();
+        let kinds: Vec<_> = highlight["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["kind"].as_u64().unwrap())
+            .collect();
+        assert_eq!(kinds, vec![3, 2], "declaration=Write, use=Read");
+    }
+
+    #[test]
+    fn prepare_rename_returns_range_or_error() {
+        let uri = "file:///prepare.zp";
+        let mut state = LspState::new();
+        open_doc(&mut state, uri, "let total = 1\nsay total\nsay len([1])\n");
+        let ok = handle_message_with_state(
+            &json!({
+                "jsonrpc": "2.0", "id": 52, "method": "textDocument/prepareRename",
+                "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 5}}
+            }),
+            &mut state,
+        )
+        .unwrap();
+        assert_eq!(ok["result"]["placeholder"], "total");
+        assert_eq!(ok["result"]["range"]["start"]["line"], 1);
+        assert_eq!(ok["result"]["range"]["start"]["character"], 4);
+        assert_eq!(ok["result"]["range"]["end"]["character"], 9);
+        // Builtin and empty positions error instead of opening F2.
+        for character in [5_u64, 0] {
+            let line = if character == 5 { 2 } else { 0 };
+            let err = handle_message_with_state(
+                &json!({
+                    "jsonrpc": "2.0", "id": 53, "method": "textDocument/prepareRename",
+                    "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+                }),
+                &mut state,
+            )
+            .unwrap();
+            assert_eq!(err["error"]["code"], -32602, "line {line} char {character}");
+        }
+        // References on a builtin are null, not an error or fake hits.
+        let refs = handle_message_with_state(
+            &json!({
+                "jsonrpc": "2.0", "id": 54, "method": "textDocument/references",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 2, "character": 5},
+                    "context": {"includeDeclaration": true}
+                }
+            }),
+            &mut state,
+        )
+        .unwrap();
+        assert_eq!(refs["result"], Value::Null);
+    }
+
+    #[test]
+    fn client_lifecycle_notifications_get_no_reply() {
+        let mut state = LspState::new();
+        for method in [
+            "initialized",
+            "workspace/didChangeConfiguration",
+            "textDocument/didSave",
+            "$/cancelRequest",
+        ] {
+            assert!(
+                handle_message_with_state(
+                    &json!({"jsonrpc": "2.0", "method": method, "params": {}}),
+                    &mut state,
+                )
+                .is_none(),
+                "{method} must be silently accepted"
+            );
+        }
     }
 
     #[test]
